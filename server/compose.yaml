@@ -1,0 +1,25 @@
+name: moki
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: moki-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${MOKI_DB_NAME:-moki_dev}
+      POSTGRES_USER: ${MOKI_DB_USER:-moki_local}
+      POSTGRES_PASSWORD: ${MOKI_DB_PASSWORD:?Set MOKI_DB_PASSWORD in server/.env}
+    ports:
+      - "127.0.0.1:${MOKI_DB_PORT:-5432}:5432"
+    volumes:
+      - moki_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+volumes:
+  moki_postgres_data:
+    name: moki_postgres_data

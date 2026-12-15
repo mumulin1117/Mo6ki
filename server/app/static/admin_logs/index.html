@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <title>MoKi · 接口调用日志</title>
+    <link rel="stylesheet" href="./styles.css">
+  </head>
+  <body>
+    <div class="page-shell">
+      <header class="topbar">
+        <a class="brand" href="./" aria-label="MoKi 接口日志首页">
+          <span class="brand-mark">M</span>
+          <span><strong>MoKi</strong><small>接口调用日志</small></span>
+        </a>
+        <div class="topbar-actions">
+          <span class="live-indicator"><i></i>实时数据</span>
+          <button class="button ghost" id="refreshButton" type="button">刷新</button>
+        </div>
+      </header>
+
+      <main>
+        <section class="hero">
+          <div>
+            <p class="eyebrow">OPERATIONS / API OBSERVABILITY</p>
+            <h1>接口调用日志</h1>
+            <p>定位每一次请求，查看调用用户、中文接口说明与响应状态。</p>
+          </div>
+          <p class="updated-at" id="updatedAt">尚未加载</p>
+        </section>
+
+        <section class="stat-grid" aria-label="最近 24 小时统计">
+          <article class="stat-card"><span>请求总数</span><strong id="statTotal">—</strong><small>最近 24 小时</small></article>
+          <article class="stat-card"><span>客户端错误</span><strong id="stat4xx">—</strong><small>HTTP 4xx</small></article>
+          <article class="stat-card"><span>服务端错误</span><strong id="stat5xx">—</strong><small>HTTP 5xx</small></article>
+          <article class="stat-card"><span>平均耗时</span><strong id="statAverage">—</strong><small>毫秒</small></article>
+          <article class="stat-card"><span>P95 耗时</span><strong id="statP95">—</strong><small>毫秒</small></article>
+        </section>
+
+        <section class="panel filters-panel">
+          <div class="panel-heading">
+            <div><h2>筛选条件</h2><p>组合条件会同时作用于日志列表</p></div>
+            <button class="text-button" id="resetButton" type="button">重置筛选</button>
+          </div>
+          <form id="filterForm" class="filter-grid">
+            <label>时间范围<select id="timeRange"><option value="24h">最近 24 小时</option><option value="today">今天</option><option value="7d">最近 7 天</option><option value="all">全部时间</option></select></label>
+            <label>请求方法<select id="method"><option value="">全部方法</option><option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option></select></label>
+            <label>响应状态<select id="statusGroup"><option value="all">全部状态</option><option value="2xx">2xx 成功</option><option value="3xx">3xx 重定向</option><option value="4xx">4xx 客户端错误</option><option value="5xx">5xx 服务端错误</option></select></label>
+            <label>中文接口<select id="endpoint"><option value="">全部接口</option></select></label>
+            <label class="wide">用户<input id="userQuery" type="search" placeholder="邮箱、昵称或用户 ID" autocomplete="off"></label>
+            <label class="wide">接口搜索<input id="pathQuery" type="search" placeholder="中文描述或请求路径" autocomplete="off"></label>
+            <label>最小耗时<input id="minDuration" type="number" min="0" max="3600000" step="1" placeholder="毫秒"></label>
+            <button class="button primary submit-filter" type="submit">查询日志</button>
+          </form>
+        </section>
+
+        <section class="panel log-panel">
+          <div class="panel-heading">
+            <div><h2>调用记录</h2><p id="resultSummary">等待加载</p></div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>时间</th><th>调用用户</th><th>接口</th><th>状态</th><th>耗时</th><th><span class="sr-only">操作</span></th></tr></thead>
+              <tbody id="logRows"></tbody>
+            </table>
+            <div id="emptyState" class="empty-state" hidden><strong>没有找到调用记录</strong><span>请调整筛选条件后重试。</span></div>
+            <div id="loadingState" class="loading-state" hidden><span class="spinner"></span>正在读取日志…</div>
+          </div>
+          <div class="load-more-wrap"><button class="button secondary" id="loadMoreButton" type="button" hidden>加载更多</button></div>
+        </section>
+      </main>
+    </div>
+
+    <div class="drawer-backdrop" id="drawerBackdrop" hidden></div>
+    <aside class="drawer" id="detailDrawer" aria-hidden="true" aria-labelledby="detailTitle">
+      <div class="drawer-header"><div><p class="eyebrow">REQUEST DETAIL</p><h2 id="detailTitle">请求详情</h2></div><button class="icon-button" id="closeDrawerButton" type="button" aria-label="关闭详情">×</button></div>
+      <div id="detailContent" class="drawer-content"></div>
+    </aside>
+
+    <div class="toast" id="toast" role="status" hidden></div>
+    <script src="./app.js" defer></script>
+  </body>
+</html>

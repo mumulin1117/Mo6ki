@@ -1,0 +1,21 @@
+Metadata-Version: 2.4
+Name: moki-server
+Version: 0.1.0
+Summary: MoKi API server
+Requires-Python: >=3.12
+Requires-Dist: alembic<2,>=1.14
+Requires-Dist: asyncpg<1,>=0.30
+Requires-Dist: fastapi<1,>=0.115
+Requires-Dist: cryptography<47,>=44
+Requires-Dist: httpx<1,>=0.28
+Requires-Dist: oss2<3,>=2.19
+Requires-Dist: PyJWT[crypto]<3,>=2.10
+Requires-Dist: python-multipart<1,>=0.0.20
+Requires-Dist: pydantic-settings<3,>=2.7
+Requires-Dist: redis[hiredis]<7,>=5.2
+Requires-Dist: sqlalchemy[asyncio]<2.1,>=2.0
+Requires-Dist: uvicorn[standard]<1,>=0.34
+Provides-Extra: test
+Requires-Dist: httpx<1,>=0.28; extra == "test"
+Requires-Dist: pytest<9,>=8.3; extra == "test"
+Requires-Dist: pytest-asyncio<1,>=0.25; extra == "test"

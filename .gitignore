@@ -1,0 +1,17 @@
+# Local server configuration
+server/.env
+server/.venv/
+server/.pytest_cache/
+server/**/__pycache__/
+
+# DBeaver workspace metadata and credentials
+.dbeaver/
+*.dbeaver-data-sources.xml
+
+# CI build output
+build/
+vendor/bundle/
+
+# macOS metadata and Xcode user state
+.DS_Store
+**/xcuserdata/

@@ -1,0 +1,8 @@
+{
+  "images" : [
+    { "filename" : "call_mute_microphone.png", "idiom" : "universal", "scale" : "1x" },
+    { "filename" : "call_mute_microphone@2x.png", "idiom" : "universal", "scale" : "2x" },
+    { "filename" : "call_mute_microphone@3x.png", "idiom" : "universal", "scale" : "3x" }
+  ],
+  "info" : { "author" : "xcode", "version" : 1 }
+}

@@ -1,0 +1,98 @@
+version: 2.1
+
+orbs:
+  macos: circleci/macos@2.5.4
+
+jobs:
+  build-and-upload:
+    macos:
+      xcode: "26.6.0"
+
+    resource_class: m4pro.medium
+
+    environment:
+      BUNDLE_PATH: vendor/bundle
+      FL_OUTPUT_DIR: build
+      LC_ALL: en_US.UTF-8
+      LANG: en_US.UTF-8
+      XCODE_PROJECT_PATH: MoKi.xcodeproj
+      APP_TARGET: MoKi
+      APP_SCHEME: MoKi
+      BUNDLE_ID: com.moki.dinner
+      APPLE_TEAM_ID: CR9QKFJ3L9
+      ASC_KEY_ID: 28YMF92WYU
+      ASC_ISSUER_ID: aa513ca5-b7db-4bc9-a1a1-e46b52338293
+      FASTLANE_USER: zhaotianlin19701021@icloud.com
+
+      # Configure these secrets in CircleCI Project Settings or a Context:
+      # FASTLANE_USER, EXPORT_METHOD, ASC_KEY_CONTENT, MATCH_PASSWORD
+      # and pgy_api_key (ad-hoc only).
+      # The project also needs an SSH key that can read/write the match repo.
+
+    steps:
+      - checkout
+
+      - run:
+          name: Setup environment
+          command: |
+            mkdir -p "$FL_OUTPUT_DIR"
+            xcodebuild -version
+
+      - macos/switch-ruby:
+          version: "3.3"
+
+      - run:
+          name: Check Ruby
+          command: |
+            ruby -v
+            gem -v
+
+      - restore_cache:
+          keys:
+            - v2-bundle-{{ checksum "Gemfile.lock" }}
+            - v2-bundle-
+
+      - restore_cache:
+          keys:
+            - v1-spm-{{ checksum "MoKi.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved" }}
+            - v1-spm-
+
+      - run:
+          name: Install Bundler and gems
+          command: |
+            BUNDLER_VERSION=$(awk '/BUNDLED WITH/{getline; gsub(/^[ \t]+/, ""); print; exit}' Gemfile.lock)
+            gem install bundler -v "$BUNDLER_VERSION" --no-document
+            bundle check || bundle install
+
+      - run:
+          name: Resolve Swift Package dependencies
+          command: |
+            xcodebuild -resolvePackageDependencies \
+              -project "$XCODE_PROJECT_PATH" \
+              -scheme "$APP_SCHEME"
+
+      - save_cache:
+          paths:
+            - vendor/bundle
+          key: v2-bundle-{{ checksum "Gemfile.lock" }}
+
+      - save_cache:
+          paths:
+            - ~/Library/Developer/Xcode/DerivedData/SourcePackages
+          key: v1-spm-{{ checksum "MoKi.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved" }}
+
+      - run:
+          name: Build and upload
+          command: bundle exec fastlane ios release
+
+      - store_artifacts:
+          path: build
+
+workflows:
+  build-and-upload:
+    jobs:
+      - build-and-upload:
+          filters:
+            branches:
+              only:
+                - release
