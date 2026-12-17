@@ -206,7 +206,7 @@ function discover() {
         } catch (error) {
             if (turn !== revision || p.signal.aborted) return
             refreshAt = 0
-            if (snapshot && [words.offline, words.localOffline, words.timeout].includes(error.message)) return
+            if (snapshot && [words.offline, words.timeout].includes(error.message)) return
             replaceDeck(empty(words.dinnersFailed, errorText(error), () => refresh(filter)))
         } finally {
             if (turn === revision) currentFetch = null
@@ -530,17 +530,9 @@ async function deck(area, list, owner, request, changedCovers) {
     let drag = null
     const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches
     const failedUrls = new Set()
-    let queue = list.map(plan => ({plan}))
+    const queue = list.map(plan => ({plan}))
     let front
     let back
-
-    function recycle(plan) {
-        // 本机旧演示数据反复使用同一张外链封面，保留首个图片齐全的饭局。
-        if (developmentKey && !plan.hasUploadedCover) {
-            queue = queue.filter(other => other.plan.hasUploadedCover || other.plan.coverImageUrl !== plan.coverImageUrl)
-        }
-        queue.push({plan})
-    }
 
     // 新列表可能只增删了别的饭局，当前卡片与预加载的下一张可以直接接着用。
     let previous = area.querySelector('.cards')
@@ -550,7 +542,7 @@ async function deck(area, list, owner, request, changedCovers) {
         const card = Array.from(previous.children).find(item => item.dataset.plan === plan.id)
         if (!card || card.signature !== JSON.stringify(plan)) return
         queue.shift()
-        recycle(plan)
+        queue.push({plan})
         return card
     }
 
@@ -569,7 +561,7 @@ async function deck(area, list, owner, request, changedCovers) {
             if (signal.aborted) return null
             if (!photos) continue
             const plan = item.plan
-            recycle(plan)
+            queue.push({plan})
             const card = dinnerCard(plan, photos)
             card.dataset.plan = plan.id
             card.hasUploadedCover = plan.hasUploadedCover

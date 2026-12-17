@@ -1,8 +1,6 @@
 'use strict'
 
-const apiOrigin = document.querySelector('meta[name="moki-server"]')?.content || location.origin
-const apiBase = apiOrigin + '/api/v1/'
-const developmentKey = document.querySelector('meta[name="moki-development"]')?.content
+const apiBase = location.origin + '/api/v1/'
 let accessToken = ''
 let avatarDraft = null
 let userStorage = ''
@@ -17,7 +15,6 @@ async function http(path, method = 'GET', data, owner, authenticated = true) {
     if (['me','auth/sessions/current','interests','profile-preferences','me/profile/preferences'].includes(path)) {
         headers['Content-Type'] = 'application/json'
     }
-    if (developmentKey) headers['X-MoKi-Development'] = developmentKey
     if (token) headers.Authorization = 'Bearer ' + token
     const controller = new AbortController()
     // 页面切换时终止上传和当前会话的请求。会话恢复与 StoreKit 验单有独立生命周期。
@@ -44,7 +41,7 @@ async function http(path, method = 'GET', data, owner, authenticated = true) {
             response = await fetch(apiBase + path, options)
         } catch (error) {
             if (controller.signal.aborted) throw error
-            throw Error(developmentKey ? words.localOffline : words.offline)
+            throw Error(words.offline)
         }
         if (response.status === 401 && token && token === accessToken) {
             await endSession()
@@ -166,7 +163,6 @@ function authenticationError(detail, status, path) {
         if (detail?.[0]?.loc?.includes('rulesVersion')) message = words.rulesChanged
     }
     if (status === 404 || status === 405) message = words.authVersion
-    if (status === 403 && code === 'local_client_mismatch') message = words.localMismatch
     const error = Error(message || words.retryRequest)
     error.code = code
     error.retryAfterSeconds = Number(detail?.retryAfterSeconds) || 0
@@ -192,7 +188,6 @@ async function authenticate(method, params, owner) {
     if (accessToken) throw Error(words.alreadySignedIn)
     if (method === 'emailCode') {
         const delivery = await http('auth/email/code', 'POST', params, owner, false)
-        // 旧服务会在仅写入开发日志时返回成功，且没有新版有效期字段。
         if (!delivery.sent) throw authenticationError('email_unavailable')
         if (!(delivery.expiresInSeconds > 0)) throw Error(words.authVersion)
         return delivery

@@ -1,6 +1,5 @@
 "CFBundleDisplayName" = "Mo6ki";
 "CFBundleName" = "Mo6ki";
-"NSCameraUsageDescription" = "Mo6ki usa la cámara para hacer videollamadas y tomar fotos para enviar por chat.";
-"NSMicrophoneUsageDescription" = "Mo6ki necesita acceso al micrófono para que otras personas puedan escucharte durante las videollamadas.";
-"NSPhotoLibraryUsageDescription" = "Mo6ki necesita acceso a tus fotos para que puedas elegir una foto de perfil o de portada.";
-"NSLocalNetworkUsageDescription" = "Conecta Mo6ki al servidor de desarrollo de tu Mac en la red local.";
+"NSCameraUsageDescription" = "Mo6ki usa la cámara para que puedas tomar fotos y enviarlas por el chat.";
+"NSMicrophoneUsageDescription" = "Mo6ki usa el micrófono para que tus amigos puedan oírte durante las llamadas.";
+"NSPhotoLibraryUsageDescription" = "Mo6ki te permite elegir fotos de tu galería para tu perfil, para la portada de una cena o para enviarlas por el chat.";

@@ -1,5 +1,0 @@
-// 启动本地服务后，只为 Debug 构建加载这台 Mac 的连接配置。
-INFOPLIST_FILE = MoKi/Info.plist
-CODE_SIGN_STYLE = Manual
-DEVELOPMENT_TEAM =
-#include? "../server/.local/Client.xcconfig"

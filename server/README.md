@@ -2,10 +2,10 @@
 
 MoKi 服务端使用 Python 3.12、FastAPI、SQLAlchemy Async、Alembic、PostgreSQL 17 和 Redis。
 
-## iOS 本地 H5 接入和发布顺序
+## iOS 包内 H5 接入和发布顺序
 
 1. Xcode 的 `Bundle H5` 构建阶段调用 `scripts/bundle_h5.py`，使用系统 Python 3 将 `MoKi-H5` 目录的样式、脚本和切图分别打包成 2x、3x 单页。添加资源或脚本时同步更新 `scripts/h5-inputs.xcfilelist`。脚本按首页引用顺序执行，内容安全策略只放行打包时计算过摘要的脚本。
-2. WKWebView 直接载入包内首页，每个容器都有独立的入口路径。H5 通过 fetch 发出请求，无需部署静态页面。默认使用同源 API。本地调试包的页面来源固定为 `http://127.0.0.1:8001`，在真机上用单独的配置指定 Mac 的 API 和 WebSocket 地址。Release 和未配置本地服务的 Debug 使用线上 HTTPS。启动下方开发服务后，重新编译的 Debug 使用本地 HTTP 和 WebSocket。
+2. WKWebView 直接载入包内首页，每个容器都有独立的入口路径。Debug 和 Release 均通过 `https://data.mo6kiburst.site` 访问正式 API，通过 `wss://data.mo6kiburst.site` 连接聊天服务。启动本机 API 不会切换 iOS 环境。使用 Xcode 运行 App 时，登录、发消息及其他写入均作用于正式环境。
 3. 聊天服务仍需要支持下文的浏览器子协议，反向代理需要转发 Upgrade 和 Sec-WebSocket-Protocol 及协议协商响应。旧版客户端继续通过请求头鉴权。不要在网址、日志或浏览器持久存储里写入令牌。
 
 聊天仍使用 `/api/v1/chats/ws`。H5 协商 `moki.auth.v1` 后须在 5 秒内发送首帧 `{"type":"auth","token":"<会话令牌>"}`。服务器校验成功后才将连接注册到该用户并返回 `{"type":"auth.ready"}`，失败时以 4401 关闭。后续消息和礼物帧沿用旧格式。旧客户端的请求头鉴权不需要首帧。
@@ -26,23 +26,16 @@ MoKi 服务端使用 Python 3.12、FastAPI、SQLAlchemy Async、Alembic、Postgr
 - 默认不使用第三方中继。直连需要设备网络互通。跨网时可在本地 `server/.local/.env` 或部署环境提供 `MOKI_RTC_STUN_URL`、`MOKI_RTC_TURN_URL` 及 `MOKI_RTC_TURN_SECRET`。TURN 服务需支持基于共享密钥的临时凭据。密钥只留在服务端，客户端接收限时凭据。
 - 通知和共同用餐隐私分别通过 `PATCH /me/profile/dinner-notifications` 和 `PATCH /me/profile/dinner-privacy` 保存。用户与饭局举报沿用各自的举报接口。客服记录由 `POST /moderation/support` 和 `GET /moderation/support` 提交和读取，旧版设备上的个人备忘不会自动上传。客服人员通过已有管理鉴权访问 `GET /moderation/admin/support` 和 `PUT /moderation/admin/support/{request_id}/reply`。本地调试时管理入口只允许在 Mac 上访问。
 
-## 在这台 Mac 上联调模拟器和 iPhone
+## 在 Mac 上独立运行本地 API
 
-1. 双击 `server/启动本地服务.command`。窗口打开期间服务持续运行，按 Ctrl+C 停止 API。重复启动会让已有本地进程平稳退出，保留数据库并刷新连接地址。重启 Mac 或更换 Wi-Fi 后重新启动服务，再用 Xcode 编译运行 Debug。
-2. 打开 `MoKi.xcodeproj`，选择 MoKi 和目标设备，按 ⌘R。模拟器访问 `127.0.0.1:8001`，真机访问启动窗口显示的 Mac 内网地址。两者共用本地数据库。iPhone 与 Mac 需在同一可信局域网内，允许 App 访问本地网络，并允许 Mac 接收入站连接。网络须允许设备互访。没有内网地址时仅能使用模拟器。
-3. 真机 Debug 默认沿用 Fastlane 的开发团队并采用自动签名。Xcode 需要能使用该团队的开发证书和相应设备的描述文件。此设置不改变 Release 的签名流程。可在手机浏览器打开启动窗口显示的内网地址并加上 `/api/v1/health/ready`，正常时返回 `ready`。
-4. 用测试邮箱（如 `tester@example.com`）请求验证码，再双击 `server/查看本地验证码.command`。本地开发收件箱 `server/.local/最新验证码.txt` 只保留最后一次请求的收件人和六位随机码，不向外发信。默认有效期 10 分钟，60 秒后可重发。两台设备同时测试时请依次取码。
-5. 新邮箱验证后填写资料和偏好，确认社区规则时才创建本地账号。退出后用同一邮箱重新验证可走已有账号流程。同一账号只能有一个有效会话，两台设备同时在线请使用不同测试邮箱。本地账号与线上账号不互通。
+1. 双击 `server/启动本地服务.command`。窗口打开期间服务持续运行，按 Ctrl+C 停止 API。重复启动会让已有本地进程平稳退出，保留数据库并刷新连接地址。可以通过 `http://127.0.0.1:8001/api/v1/health/ready` 查看本地服务状态。
+2. 直接向本地 API 请求验证码，再双击 `server/查看本地验证码.command`。本地开发收件箱 `server/.local/最新验证码.txt` 只保留最后一次请求的收件人和六位随机码，不向外发信。默认有效期 10 分钟，60 秒后可重发。iOS 客户端无法使用本地账号和验证码。
 
 此入口需要 Python 3.12 虚拟环境及项目依赖、PostgreSQL 17（含 citext 和 pgcrypto）和 Redis 6.2 以上。它优先使用 `~/.local/share/mo6ki/local-server` 中的工具，找不到时从 PATH 读取。数据库和 Redis 仅使用该用户目录内的 Unix 套接字。第一次启动会初始化独立的 moki_dev 并运行迁移，不读取线上数据库地址。
 
-`server/.local/` 下的客户端配置、开发密钥、验证码及本地配置均不可提交或分发。Debug 仅用于可信内网及虚构测试数据，HTTP 不加密。外部的 MOKI 环境变量会在此入口被清除。Apple 登录仍须在 `server/.local/.env` 单独配置下文所列 Apple 参数，开发收件箱不替代 Apple 授权。需要恢复线上 Debug 时，移走 `server/.local/Client.xcconfig` 后重新编译。Release 始终使用线上服务。
+`server/.local/` 下的开发密钥、验证码及本地配置均不可提交或分发。HTTP 不加密，仅在可信内网使用虚构测试数据。外部的 MOKI 环境变量会在此入口被清除。Apple 登录仍须在 `server/.local/.env` 单独配置下文所列 Apple 参数，开发收件箱不替代 Apple 授权。
 
-### 在本地环境测试金币内购
-
-本地启动入口会在数据库迁移后，将 `moki_dev` 的 $0.99（155 金币）和 $1.99（325 金币）两档切换到 `zww_1` 和 `zww_2`。原商品保留供历史订单引用，其他五档不变。重新打开充值面板即可读取最新目录。正式环境的商品目录仍由通用迁移维护。
-
-真机测试使用 MoKi 的 Debug 配置。用拥有该 App 的开发团队签名，确认 App Store Connect 中的 App 与 Debug 的 Bundle ID 一致，并已创建上述两个消耗型商品。Xcode 的 Run → Options → StoreKit Configuration 保持 None。首次购买时使用沙盒测试账号，确认系统购买面板显示沙盒环境。
+本地启动入口会在数据库迁移后，将 `moki_dev` 的 $0.99（155 金币）和 $1.99（325 金币）两档切换到 `zww_1` 和 `zww_2`。原商品保留供历史订单引用，其他五档不变。正式环境的商品目录仍由通用迁移维护。
 
 当前服务端保存收据并对交易号去重，尚未向 Apple 校验收据。测试余额变化只能说明本地入账流程完成。
 

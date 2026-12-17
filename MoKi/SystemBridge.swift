@@ -23,7 +23,7 @@ enum BridgeError: LocalizedError {
 
 final class SystemBridge: NSObject, WKScriptMessageHandlerWithReply {
     weak var presenter: UIViewController?
-    // 与桌面名称和系统权限说明使用同一个应用语言，支持 iOS 的单独 App 语言设置。
+
     let language: String = {
         let language = Bundle.main.preferredLocalizations.first ?? "en"
         if language.hasPrefix("zh-Hans") { return "zh-Hans" }
@@ -31,24 +31,7 @@ final class SystemBridge: NSObject, WKScriptMessageHandlerWithReply {
         return "en"
     }()
 
-    // 只有包内页面使用回环来源，真机调试接口仍取编译时写入的 Mac 局域网地址。
-    #if DEBUG && MOKI_LOCAL
-    var localServerHost: String? {
-        #if targetEnvironment(simulator)
-        return "127.0.0.1"
-        #else
-        return Bundle.main.object(forInfoDictionaryKey: "MoKiLocalHost") as? String
-        #endif
-    }
-    #endif
-    let pageURL: URL? = {
-        let path = "/.moki/\(UUID().uuidString)/index.html"
-        #if DEBUG && MOKI_LOCAL
-        return URL(string: "http://127.0.0.1:8001" + path)
-        #else
-        return URL(string: "https://data.mo6kiburst.site" + path)
-        #endif
-    }()
+    let pageURL = URL(string: "https://data.mo6kiburst.site/.moki/\(UUID().uuidString)/index.html")
     private let storage = DeviceStorage()
     private let purchases = StoreKitService()
     private var authorization: ASAuthorizationController?
@@ -63,7 +46,6 @@ final class SystemBridge: NSObject, WKScriptMessageHandlerWithReply {
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
                                replyHandler reply: @escaping WebReply) {
-        // 只允许包内首页的主框架访问系统能力，不接受任意网址、文件、请求头或脚本。
         guard message.frameInfo.isMainFrame, accepts(message.frameInfo.request.url),
               let body = message.body as? [String: Any], body["version"] as? Int == 1,
               let method = body["method"] as? String, let params = body["params"] as? [String: Any] else {
@@ -204,7 +186,6 @@ extension SystemBridge: PHPickerViewControllerDelegate {
         }
         let original = useOriginal
         provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, error in
-            // 封面限制原图字节数，头像限制编码后的实际上传大小。
             let limit = 5 * 1024 * 1024
             guard let data, !original || data.count <= limit,
                   let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.86),

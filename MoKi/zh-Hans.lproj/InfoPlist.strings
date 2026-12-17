@@ -1,6 +1,5 @@
 "CFBundleDisplayName" = "饭搭搭";
 "CFBundleName" = "饭搭搭";
-"NSCameraUsageDescription" = "饭搭搭需要使用相机，以便你和好友视频通话、拍照并在聊天中发送照片。";
-"NSMicrophoneUsageDescription" = "饭搭搭需要使用麦克风，以便视频通话时对方能听到你的声音。";
-"NSPhotoLibraryUsageDescription" = "饭搭搭需要访问相册，以便你选择头像或饭局封面照片。";
-"NSLocalNetworkUsageDescription" = "允许饭搭搭连接同一局域网中 Mac 上的本地开发服务。";
+"NSCameraUsageDescription" = "饭搭搭需要使用相机，以便你在聊天时拍照并发送给好友。";
+"NSMicrophoneUsageDescription" = "饭搭搭需要使用麦克风，以便好友在通话时听到你的声音。";
+"NSPhotoLibraryUsageDescription" = "饭搭搭需要访问相册，以便你选择照片设置头像、为饭局添加封面，或在聊天中发送图片。";

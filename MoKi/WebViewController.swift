@@ -1,11 +1,10 @@
 import UIKit
 import WebKit
 import AVFoundation
-import Network
 
 final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDelegate {
     private let bridge = SystemBridge()
-    private var loadingLocalPage = false
+    private var loadingBundledPage = false
     private let retryButton: UIButton = {
         var config = UIButton.Configuration.filled()
         config.title = String(localized: "web.retry")
@@ -62,23 +61,8 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
             return
         }
         retryButton.isHidden = true
-        // 首页来自安装包。真机调试时单独注入 Mac 地址，业务请求统一由 H5 发出。
-        loadingLocalPage = true
-        // 在首个脚本执行前确定语言，避免启动时短暂显示另一种语言。
-        var page = html.replacingOccurrences(of: "<html>", with: "<html lang=\"\(bridge.language)\">")
-        #if DEBUG && MOKI_LOCAL
-        guard let host = bridge.localServerHost, IPv4Address(host) != nil,
-              let key = Bundle.main.object(forInfoDictionaryKey: "MoKiLocalAccess") as? String,
-              key.count == 64, key.allSatisfy(\.isHexDigit) else {
-            retryButton.isHidden = false
-            return
-        }
-        let server = "http://\(host):8001"
-        let local = "<meta name=\"moki-development\" content=\"\(key)\"><meta name=\"moki-server\" content=\"\(server)\">"
-        page = page.replacingOccurrences(of: "<head>", with: "<head>" + local)
-        page = page.replacingOccurrences(of: "wss://data.mo6kiburst.site", with: "\(server) ws://\(host):8001")
-        page = page.replacingOccurrences(of: "blob: https:", with: "blob: https: \(server)")
-        #endif
+        loadingBundledPage = true
+        let page = html.replacingOccurrences(of: "<html>", with: "<html lang=\"\(bridge.language)\">")
         browser.loadSimulatedRequest(URLRequest(url: pageURL), responseHTML: page)
     }
 
@@ -90,17 +74,17 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        guard loadingLocalPage, action.targetFrame?.isMainFrame == true,
+        guard loadingBundledPage, action.targetFrame?.isMainFrame == true,
               action.navigationType == .other, bridge.accepts(action.request.url) else {
             decisionHandler(.cancel)
             return
         }
-        loadingLocalPage = false
+        loadingBundledPage = false
         decisionHandler(.allow)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        loadingLocalPage = false
+        loadingBundledPage = false
         webView.evaluateJavaScript("window.moKiLoaded === true") { [weak self] value, error in
             guard let self = self else { return }
             guard !self.browser.isLoading else { return }
@@ -108,7 +92,6 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         }
     }
 
-    // 只允许包内主框架使用系统已授权的采集能力。未授权时由系统发起询问。
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
                  initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
                  decisionHandler: @escaping (WKPermissionDecision) -> Void) {

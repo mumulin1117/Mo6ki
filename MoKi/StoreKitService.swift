@@ -1,6 +1,5 @@
 import StoreKit
 
-// 仅管理 StoreKit 1 队列及凭证。订单创建、服务端验单和余额都由 H5 处理。
 final class StoreKitService: NSObject, SKProductsRequestDelegate, SKPaymentTransactionObserver {
     private let queue = SKPaymentQueue.default()
     private let defaults = UserDefaults.standard
@@ -79,7 +78,6 @@ final class StoreKitService: NSObject, SKProductsRequestDelegate, SKPaymentTrans
             active.reply(nil, String(localized: "purchase.unavailable"))
             return
         }
-        // 先记录归属，再交给支付队列。进程中断后仍能找回原订单。
         defaults.set(active.account, forKey: "moki.web.purchaseOwner." + active.product)
         defaults.set(active.order, forKey: "moki.storekit.order." + active.product)
         queue.add(SKPayment(product: product))

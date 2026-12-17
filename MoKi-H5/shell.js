@@ -110,14 +110,8 @@ function remote(url, cls, fallback = '', loading = 'lazy') {
         return image
     }
     try {
-        let source = new URL(url)
-        // 同一份开发库供模拟器和真机使用，头像跟随本次连接的 Mac 地址。
-        if (developmentKey && source.origin === 'http://127.0.0.1:8001' &&
-            source.pathname.startsWith('/assets/demo-portraits/')) {
-            source = new URL(source.pathname, apiOrigin)
-        }
-        const localAsset = developmentKey && source.origin === apiOrigin && source.pathname.startsWith('/assets/')
-        if ((!localAsset && source.protocol !== 'https:') || source.username || source.password) throw Error()
+        const source = new URL(url)
+        if (source.protocol !== 'https:' || source.username || source.password) throw Error()
         image.src = source.href
     } catch {
         image.onerror()

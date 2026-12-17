@@ -161,14 +161,11 @@ function emailEntry() {
     email.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) send.click() }
     p.body.append(section(words.emailAddress, email), alert)
     p.footer.append(send)
-    if (developmentKey) p.body.append(hint(words.localMail))
 }
 
 function verification(email, delivery) {
-    const prompt = developmentKey ? words.localCodeFor : words.enterCodeFor
-    const p = authPage(words.verifyEmail, prompt + email)
+    const p = authPage(words.verifyEmail, words.enterCodeFor + email)
     p.body.classList.add('verification')
-    if (developmentKey) p.body.append(hint(words.localMail))
     p.body.prepend(box('authMark', icon('email', 36)))
     const alert = authAlert()
     const input = field(words.codeHint, '', 'text', 6)

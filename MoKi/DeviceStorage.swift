@@ -2,16 +2,9 @@ import CryptoKit
 import Foundation
 import Security
 
-// 令牌只持久化在设备钥匙串中。旧版缓存只在 H5 成功接收后清理。
 final class DeviceStorage {
-    // 本地调试与线上安装可能使用同一 Bundle ID，不能混用会话、草稿或迁移标记。
-    #if DEBUG && MOKI_LOCAL
-    private let defaults = UserDefaults(suiteName: "com.moki.dinner.local")!
-    private let service = (Bundle.main.bundleIdentifier ?? "com.moki.dinner") + ".local"
-    #else
     private let defaults = UserDefaults.standard
     private let service = Bundle.main.bundleIdentifier ?? "com.moki.dinner"
-    #endif
     private let installed = "moki.hasDeviceSession"
     private let draftStored = "moki.hasRegistrationDraft"
     private let legacyToken = "moki.authToken"
@@ -19,6 +12,7 @@ final class DeviceStorage {
     private let legacyBlocked = "moki.settings.blockedPeople"
     private let importOwner = "moki.legacyStorageOwner"
     private var legacyChatKey: String?
+
     private func query(_ account: String) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
@@ -30,17 +24,14 @@ final class DeviceStorage {
     func load() throws -> String {
         if let old = defaults.string(forKey: legacyToken)?.trimmingCharacters(in: .whitespacesAndNewlines),
            !old.isEmpty {
-            // 旧版的笔记和黑名单未分账号，只有原登录凭证通过服务端验证后才允许迁入。
             defaults.set(cacheKey(old), forKey: importOwner)
             try save(old)
             return old
         }
-        // 卸载应用不会同步移除钥匙串项目，新安装时不复用上次登录。
         guard defaults.bool(forKey: installed) else { return "" }
         return try read("moki.session")
     }
 
-    // 草稿和会话使用不同的钥匙串项目，临时凭证不可作为访问令牌。
     func loadDraft() throws -> String {
         guard defaults.bool(forKey: draftStored) else { return "" }
         return try read("moki.registration")

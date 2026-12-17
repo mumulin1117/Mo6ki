@@ -5,7 +5,6 @@ import fcntl
 import ipaddress
 import os
 from pathlib import Path
-import plistlib
 import secrets
 import shutil
 import socket
@@ -26,7 +25,7 @@ ROOT = Path(__file__).resolve().parent
 LOCAL = ROOT / ".local"
 TOOLS = Path.home() / ".local/share/mo6ki/local-server"
 INBOX = LOCAL / "最新验证码.txt"
-EMPTY_INBOX = "在 App 中点发送验证码后，重新打开此文件查看最新的六位验证码。\n"
+EMPTY_INBOX = "向本地 API 请求验证码后，重新打开此文件查看最新的六位验证码。\n"
 INBOX_LOCK = threading.Lock()
 RESTART = LOCAL / "restart"
 PORT = 8001
@@ -128,31 +127,11 @@ def local_address() -> str:
     return "127.0.0.1"
 
 
-def prepare_client(address: str) -> str:
+def local_access_key() -> str:
     key_path = LOCAL / "access"
     if not key_path.exists():
         key_path.write_text(secrets.token_hex(32))
-    key = key_path.read_text().strip()
-    info = plistlib.loads((ROOT.parent / "MoKi/Info.plist").read_bytes())
-    info["MoKiLocalHost"] = address
-    info["MoKiLocalAccess"] = key
-    info["NSLocalNetworkUsageDescription"] = "Connect to the Mo6ki development server on your Mac."
-    info["NSAppTransportSecurity"] = {
-        "NSAllowsLocalNetworking": True,
-        "NSExceptionDomains": {
-            host: {"NSExceptionAllowsInsecureHTTPLoads": True}
-            for host in ("127.0.0.1", address)
-        },
-    }
-    (LOCAL / "Info.plist").write_bytes(plistlib.dumps(info))
-    (LOCAL / "Client.xcconfig").write_text(
-        "INFOPLIST_FILE = server/.local/Info.plist\n"
-        # 沿用 Fastlane 的默认开发团队，只给本机 Debug 真机包启用自动签名。
-        "CODE_SIGN_STYLE[sdk=iphoneos*] = Automatic\n"
-        "DEVELOPMENT_TEAM[sdk=iphoneos*] = CR9QKFJ3L9\n"
-        "SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) MOKI_LOCAL\n"
-    )
-    return key
+    return key_path.read_text().strip()
 
 
 def local_delivery(email: str, code: str, *, locale: str) -> None:
@@ -189,7 +168,7 @@ async def serve(address: str, key: str) -> None:
 
     @app.middleware("http")
     async def local_access(request: Request, call_next):
-        # 管理、日志和文档只留在 Mac。本地调试包使用独立开发密钥。
+        # 管理、日志和文档只留在 Mac。局域网请求使用独立开发密钥。
         path = request.url.path
         if not request.client or request.client.host != "127.0.0.1":
             if not path.startswith(("/api/v1/", "/assets/")) or path.startswith(("/api/v1/admin", "/api/v1/moderation/admin")):
@@ -200,7 +179,7 @@ async def serve(address: str, key: str) -> None:
                     return JSONResponse({"detail": "local_client_mismatch"}, status_code=403)
         return await call_next(request)
 
-    # 真机上的包内文档使用回环来源以支持媒体采集。实际请求仍校验开发密钥。
+    # 仅允许本机回环来源跨域访问，局域网请求仍校验开发密钥。
     from starlette.middleware.cors import CORSMiddleware
     app.add_middleware(
         CORSMiddleware, allow_origins=["http://127.0.0.1:8001"],
@@ -248,7 +227,7 @@ if __name__ == "__main__":
                 del os.environ[name]
         start_databases()
         address = local_address()
-        key = prepare_client(address)
+        key = local_access_key()
         from app.core.config import settings
         if not INBOX.exists() or time.time() - INBOX.stat().st_mtime >= settings.email_code_ttl_seconds:
             INBOX.write_text(EMPTY_INBOX)
