@@ -11,8 +11,8 @@ from fastapi import (
     UploadFile,
     status,
 )
+from sqlalchemy import case, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
 
 from app.api.dependencies import get_authenticated_session
 from app.core.config import settings
@@ -22,12 +22,15 @@ from app.schemas.auth import CurrentUserInterestResponse, CurrentUserResponse
 from app.schemas.plan import MyPlanResponse
 from app.schemas.profile import (
     CurrentProfilePreferencesResponse,
+    DinnerPrivacyRequest,
+    NotificationPreference,
     ProfileEditRequest,
     ProfilePreferencesUpdateRequest,
-    ProfileSetupRequest,
+    ConfirmedProfileRequest,
 )
 from app.services.auth import AuthenticatedSession, delete_account, serialize_current_user
-from app.models.identity import AuthIdentity
+from app.api.v1.chats import manager
+from app.models.identity import AuthIdentity, user_friendships
 from app.services.apple_oauth import (
     AppleOAuthRequestError,
     AppleOAuthUnavailableError,
@@ -147,6 +150,49 @@ async def get_profile_preferences(
         interest_codes=preferences.interest_codes,
         social_code=preferences.social_code,
     )
+
+
+@router.patch("/profile/dinner-notifications", status_code=204, summary="更新应用内饭局提醒")
+async def set_dinner_notifications(
+    payload: NotificationPreference,
+    authenticated: Annotated[AuthenticatedSession, Depends(get_authenticated_session)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    profile = authenticated.user.profile
+    if profile is None:
+        raise HTTPException(409, detail="PROFILE_NOT_FOUND")
+    profile.dinner_notifications = payload.enabled
+    await db.commit()
+    return Response(status_code=204)
+
+
+@router.patch(
+    "/profile/dinner-privacy",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="设置好友资料页共同饭局明细的可见性",
+)
+async def update_dinner_privacy(
+    payload: DinnerPrivacyRequest,
+    authenticated: Annotated[AuthenticatedSession, Depends(get_authenticated_session)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    profile = authenticated.user.profile
+    if profile is None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="User profile is unavailable")
+    profile.private_dinner_history = payload.private_dinner_history
+    await db.commit()
+    user_id = authenticated.user.id
+    friendships = user_friendships.c
+    peers = await db.scalars(
+        select(case(
+            (friendships.user_id == user_id, friendships.friend_user_id),
+            else_=friendships.user_id,
+        )).where(or_(friendships.user_id == user_id, friendships.friend_user_id == user_id))
+    )
+    await manager.send_to_users(list(peers), {
+        "type": "profile.changed", "businessId": profile.business_id,
+    })
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.patch(
@@ -403,7 +449,7 @@ async def get_my_plans(
     description="一次性保存资料完善流程的基础资料与用餐偏好。",
 )
 async def put_profile(
-    payload: ProfileSetupRequest,
+    payload: ConfirmedProfileRequest,
     authenticated: Annotated[AuthenticatedSession, Depends(get_authenticated_session)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> CurrentUserResponse:
@@ -414,19 +460,8 @@ async def put_profile(
             detail="User profile is unavailable",
         )
     try:
-        await complete_profile_setup(
-            db=db,
-            profile=profile,
-            name=payload.name,
-            birth_date=payload.birth_date,
-            interest_codes=payload.interest_codes,
-            meal_price_code=payload.meal_price_code,
-            dietary_code=payload.dietary_code,
-            food_restriction_codes=payload.food_restriction_codes,
-            food_restriction_notes=payload.food_restriction_notes,
-            language_codes=payload.language_codes,
-            social_code=payload.social_code,
-        )
+        await complete_profile_setup(db, profile, payload)
+        await db.commit()
     except InvalidPreferenceCodesError:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,

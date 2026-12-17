@@ -1,4 +1,7 @@
 from functools import lru_cache
+import re
+
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,10 +16,22 @@ class Settings(BaseSettings):
     app_version: str = "0.1.0"
     api_v1_prefix: str = "/api/v1"
     database_url: str = "postgresql+asyncpg://localhost:5432/moki_dev"
+    rtc_stun_url: str = ""
+    rtc_turn_url: str = ""
+    rtc_turn_secret: SecretStr = SecretStr("")
     redis_url: str = "redis://127.0.0.1:6379/1"
     email_code_ttl_seconds: int = 600
     email_code_retry_after_seconds: int = 60
-    email_universal_code: str | None = None
+    app_review_email: str = ""
+    app_review_business_id: int = 0
+    app_review_code: SecretStr = SecretStr("")
+    app_review_send_email: bool = False
+    smtp_host: str | None = None
+    smtp_port: int = 465
+    smtp_starttls: bool = False
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    smtp_from: str | None = None
     avatar_max_bytes: int = 5 * 1024 * 1024
     oss_endpoint: str = "https://oss-us-west-1.aliyuncs.com"
     oss_bucket_name: str = "mhldappleres"
@@ -31,6 +46,16 @@ class Settings(BaseSettings):
     apple_private_key: str | None = None
     apple_token_encryption_key: str | None = None
     moderation_admin_api_key: str | None = None
+
+    def review_code_for(self, email: str) -> SecretStr | None:
+        # 三项配置必须同时有效。审核邮箱只支持完整匹配，不接受域名或通配符。
+        if not email or self.app_review_business_id < 60000:
+            return None
+        if self.app_review_email.strip().lower() != email.strip().lower():
+            return None
+        if not re.fullmatch(r"[0-9]{6}", self.app_review_code.get_secret_value()):
+            return None
+        return self.app_review_code
 
 
 @lru_cache

@@ -19,7 +19,9 @@ class ChatConversationResponse(ChatSchema):
     name: str
     avatar_url: str | None
     last_message: str
+    last_message_type: str
     last_message_seq: int
+    peer_read_seq: int = 0
     unread_count: int
     is_friend: bool
     updated_at: datetime

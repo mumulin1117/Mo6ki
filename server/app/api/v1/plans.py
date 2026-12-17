@@ -1,3 +1,4 @@
+from base64 import b64decode
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
@@ -5,13 +6,20 @@ from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.v1.chats import manager
+from app.models.plans import Plan, PlanMembership
 
 from app.api.dependencies import get_authenticated_session
 from app.db.session import get_db
 from app.i18n import resolve_locale
 from app.schemas.plan import (
     CreatePlanRequest,
+    PlanEditRequest,
+    AdditionalInvitations,
+    DinnerFeedback,
     CreatePlanReportRequest,
     CreatePlanReportResponse,
     CreatePlanResponse,
@@ -25,11 +33,16 @@ from app.services.plans import (
     PlanActionError,
     PlanReportError,
     cancel_plan_membership,
+    edit_plan,
+    invite_more,
+    cancel_dinner,
+    save_feedback,
     check_in_to_plan,
     create_plan,
     create_plan_report,
     confirm_plan_attendance,
     finish_plan,
+    get_plan_cover,
     get_plan_detail,
     join_plan,
     list_discover_plans,
@@ -40,6 +53,108 @@ from app.services.plans import (
 
 
 router = APIRouter()
+
+
+def decode_cover(value: str | None) -> bytes | None:
+    if value is None:
+        return None
+    try:
+        cover = b64decode(value, validate=True)
+    except ValueError:
+        raise HTTPException(422, detail="INVALID_COVER") from None
+    if not cover.startswith(b"\xff\xd8\xff") or not cover.endswith(b"\xff\xd9"):
+        raise HTTPException(422, detail="INVALID_COVER")
+    return cover
+
+
+async def publish_plan_change(db: AsyncSession, plan_id: UUID, actor: int, action: str) -> None:
+    # 事务提交后仅向关联方传递失效通知，客户端重新按当前权限拉取详情。
+    recipients = await db.scalars(
+        select(PlanMembership.user_id).join(Plan, Plan.id == PlanMembership.plan_id)
+        .where(Plan.public_id == plan_id, PlanMembership.user_id != actor,
+               PlanMembership.status.in_(("active", "pending", "rejected")))
+    )
+    await manager.send_to_users(list(recipients), {
+        "type": "plan.changed", "planId": str(plan_id), "action": action,
+    })
+
+
+@router.patch("/{plan_id}", status_code=204)
+async def patch_plan(
+    plan_id: UUID,
+    payload: PlanEditRequest,
+    authenticated: Annotated[AuthenticatedSession, Depends(get_authenticated_session)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    accept_language: Annotated[str | None, Header()] = None,
+) -> Response:
+    try:
+        await edit_plan(
+            db, authenticated.user.id, plan_id, payload, decode_cover(payload.cover_jpeg_base64),
+            locale=resolve_locale(accept_language),
+        )
+    except PlanActionError as error:
+        _raise_plan_action_error(error)
+    await publish_plan_change(db, plan_id, authenticated.user.id, "edited")
+    return Response(status_code=204)
+
+
+@router.post("/{plan_id}/invitations", status_code=204)
+async def post_invites(
+    plan_id: UUID,
+    payload: AdditionalInvitations,
+    authenticated: Annotated[AuthenticatedSession, Depends(get_authenticated_session)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    try:
+        invited = await invite_more(db, authenticated.user.id, plan_id, payload.invited_business_ids)
+    except PlanActionError as error:
+        _raise_plan_action_error(error)
+    await manager.send_to_users(list(invited), {
+        "type": "plan.changed", "planId": str(plan_id), "action": "invited",
+    })
+    return Response(status_code=204)
+
+
+@router.post("/{plan_id}/cancel", status_code=204)
+async def cancel_hosted_plan(
+    plan_id: UUID,
+    authenticated: Annotated[AuthenticatedSession, Depends(get_authenticated_session)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    try:
+        await cancel_dinner(db, authenticated.user.id, plan_id)
+    except PlanActionError as error:
+        _raise_plan_action_error(error)
+    await publish_plan_change(db, plan_id, authenticated.user.id, "cancelled")
+    return Response(status_code=204)
+
+
+@router.put("/{plan_id}/feedback", status_code=204)
+async def put_feedback(
+    plan_id: UUID,
+    payload: DinnerFeedback,
+    authenticated: Annotated[AuthenticatedSession, Depends(get_authenticated_session)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    try:
+        await save_feedback(db, authenticated.user.id, plan_id, payload)
+    except PlanActionError as error:
+        _raise_plan_action_error(error)
+    return Response(status_code=204)
+
+
+@router.get("/{plan_id}/cover", summary="读取可见的饭局封面")
+async def read_plan_cover(
+    plan_id: UUID,
+    authenticated: Annotated[AuthenticatedSession, Depends(get_authenticated_session)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    image = await get_plan_cover(db, plan_id, authenticated.user.id)
+    if image is None:
+        raise HTTPException(404, detail="COVER_NOT_FOUND")
+    return Response(image, media_type="image/jpeg", headers={
+        "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+    })
 
 
 @router.post(
@@ -95,6 +210,7 @@ async def post_plan(
     payload: CreatePlanRequest,
     authenticated: Annotated[AuthenticatedSession, Depends(get_authenticated_session)],
     db: Annotated[AsyncSession, Depends(get_db)],
+    accept_language: Annotated[str | None, Header()] = None,
 ) -> CreatePlanResponse:
     if payload.starts_at <= datetime.now(UTC):
         raise HTTPException(
@@ -109,7 +225,9 @@ async def post_plan(
             detail="priceMin must not exceed priceMax",
         )
     try:
-        return await create_plan(
+        created = await create_plan(
+            cover_jpeg=decode_cover(payload.cover_jpeg_base64),
+            address=payload.address,
             db=db,
             current_user_id=authenticated.user.id,
             title=payload.title,
@@ -124,7 +242,10 @@ async def post_plan(
             price_min=price_min,
             price_max=price_max,
             currency_code=payload.currency_code,
+            locale=resolve_locale(accept_language),
         )
+        await publish_plan_change(db, created.id, authenticated.user.id, "invited")
+        return created
     except PlanActionError as error:
         if error.code in {
             "INVITEE_NOT_FOUND",
@@ -150,6 +271,7 @@ async def get_plans(
     authenticated: Annotated[AuthenticatedSession, Depends(get_authenticated_session)],
     db: Annotated[AsyncSession, Depends(get_db)],
     city_code: Annotated[str | None, Query(alias="cityCode")] = None,
+    area_names: Annotated[list[str] | None, Query(alias="areaName")] = None,
     starts_at_from: Annotated[datetime | None, Query(alias="startsAtFrom")] = None,
     starts_at_before: Annotated[datetime | None, Query(alias="startsAtBefore")] = None,
     weekdays: Annotated[list[int] | None, Query(alias="weekday")] = None,
@@ -222,6 +344,7 @@ async def get_plans(
         current_user_id=authenticated.user.id,
         locale=locale,
         city_code=city_code,
+        area_names=area_names,
         starts_at_from=starts_at_from,
         starts_at_before=starts_at_before,
         weekdays=weekdays or [],
@@ -245,13 +368,18 @@ async def get_plans(
 )
 async def get_sent_invitation(
     plan_id: UUID,
+    response: Response,
     authenticated: Annotated[AuthenticatedSession, Depends(get_authenticated_session)],
     db: Annotated[AsyncSession, Depends(get_db)],
+    accept_language: Annotated[str | None, Header()] = None,
 ) -> SentInvitationDetailResponse:
+    locale = resolve_locale(accept_language)
+    response.headers["Content-Language"] = locale
     detail = await get_sent_invitation_detail(
         db=db,
         current_user_id=authenticated.user.id,
         plan_public_id=plan_id,
+        locale=locale,
     )
     if detail is None:
         raise HTTPException(
@@ -304,6 +432,7 @@ async def post_membership(
 ) -> Response:
     try:
         await join_plan(db, authenticated.user.id, plan_id)
+        await publish_plan_change(db, plan_id, authenticated.user.id, "join_plan")
     except PlanActionError as error:
         _raise_plan_action_error(error)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -320,6 +449,7 @@ async def post_attendance_confirmation(
 ) -> Response:
     try:
         await confirm_plan_attendance(db, authenticated.user.id, plan_id)
+        await publish_plan_change(db, plan_id, authenticated.user.id, "confirm_plan_attendance")
     except PlanActionError as error:
         _raise_plan_action_error(error)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -333,6 +463,7 @@ async def post_check_in(
 ) -> Response:
     try:
         await check_in_to_plan(db, authenticated.user.id, plan_id)
+        await publish_plan_change(db, plan_id, authenticated.user.id, "check_in_to_plan")
     except PlanActionError as error:
         _raise_plan_action_error(error)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -346,6 +477,7 @@ async def post_finish(
 ) -> Response:
     try:
         await finish_plan(db, authenticated.user.id, plan_id)
+        await publish_plan_change(db, plan_id, authenticated.user.id, "finish_plan")
     except PlanActionError as error:
         _raise_plan_action_error(error)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -362,6 +494,7 @@ async def post_restaurant_booking(
 ) -> Response:
     try:
         await mark_restaurant_booked(db, authenticated.user.id, plan_id)
+        await publish_plan_change(db, plan_id, authenticated.user.id, "mark_restaurant_booked")
     except PlanActionError as error:
         _raise_plan_action_error(error)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -375,6 +508,7 @@ async def delete_membership(
 ) -> Response:
     try:
         await cancel_plan_membership(db, authenticated.user.id, plan_id)
+        await publish_plan_change(db, plan_id, authenticated.user.id, "cancel_plan_membership")
     except PlanActionError as error:
         _raise_plan_action_error(error)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -84,3 +84,22 @@ class AccountActionResponse(ModerationSchema):
     user_id: int
     status: str
     action: str
+
+
+class SupportCreate(ModerationSchema):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    message: str = Field(min_length=1, max_length=2000)
+
+
+class SupportReply(ModerationSchema):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    reply: str = Field(min_length=1, max_length=4000)
+
+
+class SupportResponse(ModerationSchema):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    message: str
+    created_at: datetime
+    reply: str | None
+    replied_at: datetime | None

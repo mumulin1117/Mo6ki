@@ -89,6 +89,9 @@ class ApiRequestLogMiddleware(BaseHTTPMiddleware):
         request: Request,
         call_next: RequestResponseEndpoint,
     ) -> Response:
+        # 日志表仅记录业务方法。预检等请求仍按原有路由响应。
+        if request.method not in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
+            return await call_next(request)
         if not request.url.path.startswith("/api/v1/") or request.url.path.startswith(
             "/api/v1/admin/request-logs"
         ):

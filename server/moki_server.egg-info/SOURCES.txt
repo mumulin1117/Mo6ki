@@ -7,6 +7,7 @@ app/api/__init__.py
 app/api/dependencies.py
 app/api/router.py
 app/api/v1/__init__.py
+app/api/v1/admin_logs.py
 app/api/v1/auth.py
 app/api/v1/chats.py
 app/api/v1/coins.py
@@ -20,6 +21,7 @@ app/api/v1/moderation.py
 app/api/v1/plans.py
 app/api/v1/profile_preferences.py
 app/core/__init__.py
+app/core/asset_urls.py
 app/core/config.py
 app/core/redis.py
 app/core/security.py
@@ -31,8 +33,13 @@ app/models/chat.py
 app/models/gift.py
 app/models/identity.py
 app/models/moderation.py
+app/models/observability.py
 app/models/plans.py
+app/observability/__init__.py
+app/observability/catalog.py
+app/observability/middleware.py
 app/schemas/__init__.py
+app/schemas/admin_logs.py
 app/schemas/auth.py
 app/schemas/chat.py
 app/schemas/coin.py
@@ -44,6 +51,7 @@ app/schemas/moderation.py
 app/schemas/plan.py
 app/schemas/profile.py
 app/services/__init__.py
+app/services/admin_logs.py
 app/services/apple_oauth.py
 app/services/auth.py
 app/services/avatar_storage.py
@@ -57,6 +65,9 @@ app/services/locations.py
 app/services/moderation.py
 app/services/plans.py
 app/services/profiles.py
+app/static/admin_logs/app.js
+app/static/admin_logs/index.html
+app/static/admin_logs/styles.css
 app/static/gifts/best_dinner_buddy.png
 app/static/gifts/cheers_to_you.png
 app/static/gifts/coffee_on_me.png

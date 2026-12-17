@@ -1,9 +1,0 @@
-{
-  "images" : [
-    { "filename" : "discover_empty_seat.png", "idiom" : "universal", "scale" : "1x" },
-    { "filename" : "discover_empty_seat@2x.png", "idiom" : "universal", "scale" : "2x" },
-    { "filename" : "discover_empty_seat@3x.png", "idiom" : "universal", "scale" : "3x" }
-  ],
-  "info" : { "author" : "xcode", "version" : 1 },
-  "properties" : { "template-rendering-intent" : "original" }
-}

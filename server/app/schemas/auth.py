@@ -3,6 +3,8 @@ from datetime import date
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.schemas.profile import ConfirmedProfileRequest
+
 
 _EMAIL_PATTERN = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 
@@ -35,13 +37,13 @@ class EmailCodeResponse(BaseModel):
 
     sent: bool = Field(default=True, description="验证码发送请求是否已受理。")
     retry_after_seconds: int = Field(description="再次发送验证码前需要等待的秒数。")
+    expires_in_seconds: int = Field(description="本次验证码剩余有效秒数。")
 
 
 class EmailSessionRequest(BaseModel):
     email: str = Field(description="登录邮箱地址。")
     code: str = Field(
-        min_length=1,
-        max_length=64,
+        pattern=r"^[0-9]{6}$",
         description="邮箱收到的一次性验证码。",
     )
 
@@ -58,24 +60,30 @@ class AppleSessionRequest(BaseModel):
 
     identity_token: str = Field(min_length=1, max_length=8192)
     authorization_code: str = Field(min_length=1, max_length=4096)
-    apple_subject: str = Field(min_length=1, max_length=255)
-    email: str | None = None
+    nonce: str = Field(pattern=r"^[a-f0-9]{64}$")
     full_name: str | None = Field(default=None, max_length=50)
 
-    @field_validator("email")
-    @classmethod
-    def validate_optional_email(cls, value: str | None) -> str | None:
-        return normalize_email(value) if value is not None else None
-
-    @field_validator("apple_subject", "full_name")
+    @field_validator("full_name")
     @classmethod
     def trim_optional_text(cls, value: str | None) -> str | None:
         if value is None:
             return None
         normalized = value.strip()
-        if not normalized:
-            raise ValueError("Value must not be blank")
-        return normalized
+        return normalized or None
+
+
+class PendingRegistration(BaseModel):
+    model_config = ConfigDict(alias_generator=_to_camel, populate_by_name=True)
+
+    registration_token: str
+    expires_in_seconds: int
+    draft_key: str
+    suggested_name: str | None = None
+
+
+class CompleteRegistrationRequest(BaseModel):
+    registration_token: str = Field(alias="registrationToken", pattern=r"^[a-f0-9]{64}$")
+    profile: ConfirmedProfileRequest
 
 
 class CurrentUserInterestResponse(BaseModel):
@@ -107,6 +115,8 @@ class CurrentUserResponse(BaseModel):
         description="当前用户已选择的兴趣。",
     )
     balance_coins: int = Field(default=0, ge=0, description="当前用户的金币余额。")
+    dinner_notifications: bool = True
+    private_dinner_history: bool = Field(description="在个人资料页隐藏共同饭局的明细。")
     profile_completed: bool = Field(description="用户资料是否已填写完整。")
 
 

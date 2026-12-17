@@ -1,0 +1,10 @@
+"bridge.invalid" = "La solicitud no es válida.";
+"bridge.busy" = "Hay una operación en curso.";
+"bridge.storage" = "No se pudo acceder al almacenamiento seguro.";
+"purchase.pending" = "Esta compra está pendiente de aprobación.";
+"purchase.receipt" = "El recibo de App Store no está disponible. Inténtalo de nuevo.";
+"purchase.disabled" = "Las compras no están disponibles en este dispositivo.";
+"purchase.unavailable" = "Este paquete de monedas no está disponible en App Store.";
+"photos.permission" = "Permite el acceso a tus fotos en Configuración.";
+"photos.size" = "Elige una imagen de menos de 5 MB.";
+"web.retry" = "Volver a intentar";

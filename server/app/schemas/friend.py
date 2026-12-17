@@ -1,3 +1,6 @@
+from datetime import datetime
+from uuid import UUID
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -12,6 +15,8 @@ class FriendPersonResponse(BaseModel):
     business_id: int
     name: str
     avatar_url: str | None
+    age: int | None = None
+    online: bool = False
     interest_name: str | None
     interest_icon_url: str | None
     relationship: str = Field(
@@ -25,11 +30,51 @@ class FriendRequestResponse(BaseModel):
     requester: FriendPersonResponse
 
 
+class FriendRequestNotice(BaseModel):
+    model_config = ConfigDict(alias_generator=_to_camel, populate_by_name=True)
+
+    business_id: int
+    name: str
+    avatar_url: str | None
+    incoming: bool
+    created_at: datetime
+
+
 class FriendProfileInterestResponse(BaseModel):
     model_config = ConfigDict(alias_generator=_to_camel, populate_by_name=True)
 
     name: str
     icon_url: str | None
+
+
+class SharedTablemateResponse(BaseModel):
+    model_config = ConfigDict(alias_generator=_to_camel, populate_by_name=True)
+
+    business_id: int
+    name: str | None
+    avatar_url: str | None
+
+
+class SharedDinnerResponse(BaseModel):
+    model_config = ConfigDict(alias_generator=_to_camel, populate_by_name=True)
+
+    id: UUID
+    title: str
+    starts_at: datetime
+    cover_image_url: str | None
+    has_uploaded_cover: bool = False
+    area_name: str | None = None
+    city_code: str | None = None
+    city: str | None = None
+    users: list[SharedTablemateResponse] = Field(default_factory=list)
+
+
+class ReceivedGiftResponse(BaseModel):
+    model_config = ConfigDict(alias_generator=_to_camel, populate_by_name=True)
+
+    name: str
+    image_url: str
+    quantity: int
 
 
 class FriendProfileResponse(BaseModel):
@@ -45,6 +90,8 @@ class FriendProfileResponse(BaseModel):
         description="friend、none、incoming_request、outgoing_request 或 blocked。"
     )
     dinners_together: int
+    shared_dinners: list[SharedDinnerResponse] = Field(default_factory=list)
+    received_gifts: list[ReceivedGiftResponse] = Field(default_factory=list)
     interests: list[FriendProfileInterestResponse]
 
 

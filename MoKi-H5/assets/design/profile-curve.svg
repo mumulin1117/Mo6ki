@@ -1,0 +1,10 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="393" height="300" viewBox="0 0 393 300" fill="none" xmlns="http://www.w3.org/2000/svg">
+<path id="Profile / Brand curved backdrop" d="M0 0H393V240C262 320 131 320 0 240V0Z" fill="url(#paint0_linear_0_59)"/>
+<defs>
+<linearGradient id="paint0_linear_0_59" x1="0" y1="150" x2="393" y2="150" gradientUnits="userSpaceOnUse">
+<stop stop-color="#FF2583"/>
+<stop offset="0.55" stop-color="#FF575C"/>
+<stop offset="1" stop-color="#FF8B26"/>
+</linearGradient>
+</defs>
+</svg>

@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Index, Text, UniqueConstraint, func, text
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Index, LargeBinary, Text, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -73,8 +73,13 @@ class ChatMessage(Base):
     __table_args__ = (
         CheckConstraint("seq > 0", name="chat_messages_seq_check"),
         CheckConstraint(
-            "type in ('text', 'gift')",
+            "type in ('text', 'gift', 'image')",
             name="chat_messages_type_check",
+        ),
+        CheckConstraint(
+            "(type = 'image' AND image_jpeg IS NOT NULL AND octet_length(image_jpeg) BETWEEN 4 AND 5242880)"
+            " OR (type <> 'image' AND image_jpeg IS NULL)",
+            name="chat_messages_image_check",
         ),
         CheckConstraint(
             "char_length(body) between 1 and 2000",
@@ -117,6 +122,8 @@ class ChatMessage(Base):
     seq: Mapped[int] = mapped_column(BigInteger, nullable=False)
     type: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'text'"))
     body: Mapped[str] = mapped_column(Text, nullable=False)
+    # 会话列表、聊天历史和推送均只传元数据，查看图片时单独鉴权读取。
+    image_jpeg: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

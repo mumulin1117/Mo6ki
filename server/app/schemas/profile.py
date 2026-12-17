@@ -1,7 +1,7 @@
 import re
 from datetime import date
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 
 _INTEREST_CODE_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,49}$")
@@ -10,6 +10,14 @@ _INTEREST_CODE_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,49}$")
 def _to_camel(value: str) -> str:
     first, *rest = value.split("_")
     return first + "".join(part.capitalize() for part in rest)
+
+
+class NotificationPreference(BaseModel):
+    enabled: StrictBool
+
+
+class DinnerPrivacyRequest(BaseModel):
+    private_dinner_history: StrictBool = Field(alias="privateDinnerHistory")
 
 
 class ProfileBasicsRequest(BaseModel):
@@ -109,6 +117,25 @@ class ProfileSetupRequest(ProfileBasicsRequest):
         if any(not _INTEREST_CODE_PATTERN.fullmatch(code) for code in value):
             raise ValueError("Invalid interest code")
         return value
+
+
+class ConfirmedProfileRequest(ProfileSetupRequest):
+    rules_accepted: StrictBool = Field(alias="rulesAccepted")
+    rules_version: str = Field(alias="rulesVersion", max_length=32)
+
+    @field_validator("rules_accepted")
+    @classmethod
+    def require_acceptance(cls, accepted: bool) -> bool:
+        if not accepted:
+            raise ValueError("Community rules must be accepted")
+        return accepted
+
+    @field_validator("rules_version")
+    @classmethod
+    def current_rules(cls, version: str) -> str:
+        if version != "2026-12-16":
+            raise ValueError("Community rules have changed")
+        return version
 
 
 class CurrentProfilePreferencesResponse(BaseModel):

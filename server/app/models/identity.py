@@ -236,6 +236,10 @@ class Profile(Base):
         ForeignKey("social_preferences.id", ondelete="RESTRICT"),
     )
     food_restriction_notes: Mapped[str | None] = mapped_column(Text)
+    dinner_notifications: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    private_dinner_history: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    community_rules_version: Mapped[str | None] = mapped_column(Text)
+    community_rules_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

@@ -1,11 +1,19 @@
+import asyncio
+import json
 from collections import defaultdict
 from dataclasses import asdict
 from typing import Annotated
-from uuid import uuid4
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect, status
+from fastapi import (
+    APIRouter, Depends, Form, HTTPException, Query, Request, Response, UploadFile,
+    WebSocket, WebSocketDisconnect, status,
+)
+from sqlalchemy import select
+from app.models.chat import ChatMessage, ConversationMember
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.websockets import WebSocketState
 
 from app.api.dependencies import get_authenticated_session
 from app.core.asset_urls import gift_image_url
@@ -20,6 +28,7 @@ from app.schemas.chat import (
     SendMessagePayload,
 )
 from app.services.auth import AuthenticatedSession, find_authenticated_session
+from app.services.calls import calls
 from app.services.chat import (
     ChatActionError,
     MessageRecord,
@@ -83,8 +92,6 @@ async def get_messages(
     after_sequence: Annotated[int | None, Query(alias="afterSeq", ge=0)] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 30,
 ) -> list[ChatMessageResponse]:
-    from uuid import UUID
-
     try:
         resolved_id = UUID(conversation_id)
         records = await list_messages(
@@ -115,11 +122,17 @@ async def read_conversation(
     conversation_id: str,
     authenticated: Annotated[AuthenticatedSession, Depends(get_authenticated_session)],
     db: Annotated[AsyncSession, Depends(get_db)],
+    through: Annotated[int | None, Query(ge=0)] = None,
 ) -> None:
-    from uuid import UUID
-
     try:
-        await mark_conversation_read(db, authenticated.user.id, UUID(conversation_id))
+        sequence, peer = await mark_conversation_read(
+            db, authenticated.user.id, UUID(conversation_id), through,
+        )
+        if peer is not None:
+            await manager.send_to_users([peer], {
+                "type": "conversation.read", "conversationId": str(UUID(conversation_id)),
+                "sequence": sequence,
+            })
     except (ValueError, ChatActionError):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -131,8 +144,12 @@ class ChatConnectionManager:
     def __init__(self) -> None:
         self._connections: dict[int, set[WebSocket]] = defaultdict(set)
 
+    def is_connected(self, user_id: int) -> bool:
+        return bool(self._connections.get(user_id))
+
     async def connect(self, user_id: int, websocket: WebSocket) -> None:
-        await websocket.accept()
+        if websocket.application_state == WebSocketState.CONNECTING:
+            await websocket.accept()
         self._connections[user_id].add(websocket)
 
     def disconnect(self, user_id: int, websocket: WebSocket) -> None:
@@ -143,17 +160,74 @@ class ChatConnectionManager:
         if not connections:
             self._connections.pop(user_id, None)
 
-    async def send_to_users(self, user_ids: list[int], event: ChatSocketEvent) -> None:
-        payload = event.model_dump(mode="json", by_alias=True)
+    async def send_to_users(self, user_ids: list[int], event: ChatSocketEvent | dict) -> None:
+        payload = event if isinstance(event, dict) else event.model_dump(mode="json", by_alias=True)
         for user_id in user_ids:
             for connection in list(self._connections.get(user_id, set())):
                 try:
                     await connection.send_json(payload)
-                except RuntimeError:
+                except (RuntimeError, WebSocketDisconnect, OSError):
                     self.disconnect(user_id, connection)
 
 
 manager = ChatConnectionManager()
+
+
+@router.post("/images", response_model=ChatMessageResponse, summary="发送私聊图片")
+async def post_photo(
+    request: Request,
+    file: UploadFile,
+    client_message_id: Annotated[UUID, Form(alias="clientMessageId")],
+    authenticated: Annotated[AuthenticatedSession, Depends(get_authenticated_session)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    conversation_id: Annotated[UUID | None, Form(alias="conversationId")] = None,
+    recipient_id: Annotated[int | None, Form(alias="recipientBusinessId", gt=0)] = None,
+) -> ChatMessageResponse:
+    if (conversation_id is None) == (recipient_id is None):
+        raise HTTPException(422, detail="INVALID_DESTINATION")
+    limit = 5 * 1024 * 1024
+    data = await file.read(limit + 1)
+    if len(data) > limit:
+        raise HTTPException(413, detail="IMAGE_TOO_LARGE")
+    if file.content_type != "image/jpeg" or not data.startswith(b"\xff\xd8\xff") or not data.endswith(b"\xff\xd9"):
+        raise HTTPException(422, detail="INVALID_IMAGE")
+    payload = SendMessagePayload(
+        client_message_id=client_message_id, conversation_id=conversation_id,
+        recipient_business_id=recipient_id, body="[Photo]",
+    )
+    try:
+        message, members = await send_message(db, authenticated.user.id, payload, image=data)
+    except ChatActionError as error:
+        raise HTTPException(403, detail=error.code) from None
+    result = _message_response(message, str(request.base_url))
+    await manager.send_to_users(members, ChatSocketEvent(
+        event_id=uuid4(), type="message.created", conversation_id=message.conversation_id,
+        sequence=message.sequence, payload=result,
+    ))
+    return result
+
+
+@router.get("/images/{message_id}", summary="读取当前会话成员可见的图片")
+async def get_photo(
+    message_id: UUID,
+    authenticated: Annotated[AuthenticatedSession, Depends(get_authenticated_session)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    data = await db.scalar(
+        select(ChatMessage.image_jpeg)
+        .join(ConversationMember, ConversationMember.conversation_id == ChatMessage.conversation_id)
+        .where(
+            ChatMessage.id == message_id,
+            ChatMessage.type == "image",
+            ChatMessage.deleted_at.is_(None),
+            ConversationMember.user_id == authenticated.user.id,
+        )
+    )
+    if data is None:
+        raise HTTPException(404, detail="IMAGE_NOT_FOUND")
+    return Response(data, media_type="image/jpeg", headers={
+        "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+    })
 
 
 @router.websocket("/ws")
@@ -163,7 +237,27 @@ async def chat_websocket(
 ) -> None:
     authorization = websocket.headers.get("authorization", "")
     scheme, _, token = authorization.partition(" ")
-    if scheme.lower() != "bearer" or not token:
+    # 浏览器无法自定义握手请求头。首帧只做鉴权，令牌不进入网址和访问日志。
+    web_client = not authorization and "moki.auth.v1" in websocket.scope.get("subprotocols", [])
+    if web_client:
+        await websocket.accept(subprotocol="moki.auth.v1")
+        try:
+            frame = await asyncio.wait_for(websocket.receive(), timeout=5)
+            if frame["type"] == "websocket.disconnect":
+                return
+            text = frame.get("text")
+            if not text or len(text) > 8192:
+                raise ValueError
+            credentials = json.loads(text)
+            if not isinstance(credentials, dict) or credentials.get("type") != "auth":
+                raise ValueError
+            token = credentials.get("token")
+            if not isinstance(token, str) or not token:
+                raise ValueError
+        except (ValueError, asyncio.TimeoutError, RecursionError):
+            await websocket.close(code=4401)
+            return
+    elif scheme.lower() != "bearer" or not token:
         await websocket.close(code=4401)
         return
     authenticated = await find_authenticated_session(db, token)
@@ -172,14 +266,32 @@ async def chat_websocket(
         return
 
     user_id = authenticated.user.id
+    # 长连接空闲期间释放数据库连接，避免在线用户耗尽连接池。
+    await db.commit()
     http_scheme = "https" if websocket.url.scheme == "wss" else "http"
     asset_base_url = f"{http_scheme}://{websocket.url.netloc}"
     await manager.connect(user_id, websocket)
     try:
+        if web_client:
+            await websocket.send_json({"type": "auth.ready"})
         while True:
             raw_command = await websocket.receive_text()
             try:
-                command = ChatSocketCommand.model_validate_json(raw_command)
+                if len(raw_command) > 73728:
+                    raise ValueError
+                data = json.loads(raw_command)
+                if not isinstance(data, dict):
+                    raise ValueError
+                if str(data.get("type", "")).startswith("call."):
+                    if data["type"] in {"call.invite", "call.accept"}:
+                        current = await find_authenticated_session(db, token)
+                        if not current or current.user.id != user_id or current.user.status != "active":
+                            await websocket.close(code=4401)
+                            return
+                        await db.commit()
+                    await calls.signal(db, user_id, websocket, data, manager._connections)
+                    continue
+                command = ChatSocketCommand.model_validate(data)
                 if (
                     command.type == "message.send"
                     and isinstance(command.payload, SendMessagePayload)
@@ -211,7 +323,8 @@ async def chat_websocket(
                     payload=_message_response(message, asset_base_url),
                 )
                 await manager.send_to_users(member_ids, event)
-            except ValidationError:
+            except (ValidationError, ValueError, RecursionError):
+                await db.rollback()
                 await websocket.send_json({"type": "error", "code": "INVALID_PAYLOAD"})
             except ChatActionError as error:
                 await db.rollback()
@@ -225,4 +338,9 @@ async def chat_websocket(
                     )
                 await websocket.send_json(payload)
     except WebSocketDisconnect:
+        pass
+    finally:
         manager.disconnect(user_id, websocket)
+        call = calls.active.get(user_id)
+        if call and websocket in (call.origin, call.destination):
+            await calls.end(call, "unavailable")

@@ -2,7 +2,51 @@
 
 MoKi 服务端使用 Python 3.12、FastAPI、SQLAlchemy Async、Alembic、PostgreSQL 17 和 Redis。
 
-## 本地启动
+## iOS 本地 H5 接入和发布顺序
+
+1. Xcode 的 `Bundle H5` 构建阶段调用 `scripts/bundle_h5.py`，使用系统 Python 3 将 `MoKi-H5` 目录的样式、脚本和切图分别打包成 2x、3x 单页。添加资源或脚本时同步更新 `scripts/h5-inputs.xcfilelist`。脚本按首页引用顺序执行，内容安全策略只放行打包时计算过摘要的脚本。
+2. WKWebView 直接载入包内首页，每个容器都有独立的入口路径。H5 通过 fetch 发出请求，无需部署静态页面。默认使用同源 API。本地调试包的页面来源固定为 `http://127.0.0.1:8001`，在真机上用单独的配置指定 Mac 的 API 和 WebSocket 地址。Release 和未配置本地服务的 Debug 使用线上 HTTPS。启动下方开发服务后，重新编译的 Debug 使用本地 HTTP 和 WebSocket。
+3. 聊天服务仍需要支持下文的浏览器子协议，反向代理需要转发 Upgrade 和 Sec-WebSocket-Protocol 及协议协商响应。旧版客户端继续通过请求头鉴权。不要在网址、日志或浏览器持久存储里写入令牌。
+
+聊天仍使用 `/api/v1/chats/ws`。H5 协商 `moki.auth.v1` 后须在 5 秒内发送首帧 `{"type":"auth","token":"<会话令牌>"}`。服务器校验成功后才将连接注册到该用户并返回 `{"type":"auth.ready"}`，失败时以 4401 关闭。后续消息和礼物帧沿用旧格式。旧客户端的请求头鉴权不需要首帧。
+
+新版好友资料和聊天需要先执行 `alembic upgrade head`，再启动同版本 API。本地开发入口会在独立数据库中自动升级。共同用餐次数只计算双方实际参与且已完成的饭局。默认隐藏明细，用户在设置中关闭隐藏后，好友可以查看与本人共同参加的最近 50 场饭局。邀请角标、改期和取消提醒由账号的应用内通知开关控制，不申请系统推送权限。关闭提醒不影响饭局数据同步。
+
+创建饭局时可随原有请求提交 `coverJpegBase64`。H5 会将封面最长边缩至不超过 1440 像素，每张 JPEG 限制为 1.5 MiB。封面随饭局入库，公开放出的饭局、本人参加或受邀的饭局按权限通过 `GET /api/v1/plans/{plan_id}/cover` 读取。历史外链封面继续使用原地址。
+
+私聊通过 `POST /api/v1/chats/images` 发送最多 5 MiB 的 JPEG。文件随消息保存在数据库中，须预留数据库和备份空间。会话列表和消息记录不携带图片二进制内容。会话成员通过鉴权后的 `GET /api/v1/chats/images/{message_id}` 按需读取，不使用公共资源地址。已读回执通过 `peerReadSeq` 和 `conversation.read` 事件同步。
+
+## 饭局管理、通话与安全
+
+本版迁移为 `50cb96a228e4`。部署常规服务前需备份数据库，升级至最新迁移后再切换 API。下方接口均以 `/api/v1` 为前缀。
+
+- 发起人通过 `PATCH /plans/{id}` 提交详情中的版本号并更新饭局，未提交新封面时保留原图。修改时间、餐厅或地址会清空预订和出席确认。追加好友用 `POST /plans/{id}/invitations`，整场取消用 `POST /plans/{id}/cancel`，取消后保留参与记录。操作成功后通过 `plan.changed` 通知关联账号重新读取状态。
+- 公开饭局和邀请制饭局均以实际有效人数含发起人计算，满员才成桌。发起人默认出席，其他成员均确认后，从开餐前 30 分钟起开放签到。首位签到后进入进行中，已签到的发起人可结束。参与者通过 `PUT /plans/{id}/feedback` 保存自己的反馈，其他人不可读取。
+- 前台视频通话复用好友聊天的登录连接。服务端仅转发信令，双方用 WebRTC 交换音视频。连接和通话状态在进程内维护，当前使用单个 API 进程。离线、进入后台、断开连接或移除好友会结束或拒绝呼叫。没有接入系统级来电或离线推送。
+- 默认不使用第三方中继。直连需要设备网络互通。跨网时可在本地 `server/.local/.env` 或部署环境提供 `MOKI_RTC_STUN_URL`、`MOKI_RTC_TURN_URL` 及 `MOKI_RTC_TURN_SECRET`。TURN 服务需支持基于共享密钥的临时凭据。密钥只留在服务端，客户端接收限时凭据。
+- 通知和共同用餐隐私分别通过 `PATCH /me/profile/dinner-notifications` 和 `PATCH /me/profile/dinner-privacy` 保存。用户与饭局举报沿用各自的举报接口。客服记录由 `POST /moderation/support` 和 `GET /moderation/support` 提交和读取，旧版设备上的个人备忘不会自动上传。客服人员通过已有管理鉴权访问 `GET /moderation/admin/support` 和 `PUT /moderation/admin/support/{request_id}/reply`。本地调试时管理入口只允许在 Mac 上访问。
+
+## 在这台 Mac 上联调模拟器和 iPhone
+
+1. 双击 `server/启动本地服务.command`。窗口打开期间服务持续运行，按 Ctrl+C 停止 API。重复启动会让已有本地进程平稳退出，保留数据库并刷新连接地址。重启 Mac 或更换 Wi-Fi 后重新启动服务，再用 Xcode 编译运行 Debug。
+2. 打开 `MoKi.xcodeproj`，选择 MoKi 和目标设备，按 ⌘R。模拟器访问 `127.0.0.1:8001`，真机访问启动窗口显示的 Mac 内网地址。两者共用本地数据库。iPhone 与 Mac 需在同一可信局域网内，允许 App 访问本地网络，并允许 Mac 接收入站连接。网络须允许设备互访。没有内网地址时仅能使用模拟器。
+3. 真机 Debug 默认沿用 Fastlane 的开发团队并采用自动签名。Xcode 需要能使用该团队的开发证书和相应设备的描述文件。此设置不改变 Release 的签名流程。可在手机浏览器打开启动窗口显示的内网地址并加上 `/api/v1/health/ready`，正常时返回 `ready`。
+4. 用测试邮箱（如 `tester@example.com`）请求验证码，再双击 `server/查看本地验证码.command`。本地开发收件箱 `server/.local/最新验证码.txt` 只保留最后一次请求的收件人和六位随机码，不向外发信。默认有效期 10 分钟，60 秒后可重发。两台设备同时测试时请依次取码。
+5. 新邮箱验证后填写资料和偏好，确认社区规则时才创建本地账号。退出后用同一邮箱重新验证可走已有账号流程。同一账号只能有一个有效会话，两台设备同时在线请使用不同测试邮箱。本地账号与线上账号不互通。
+
+此入口需要 Python 3.12 虚拟环境及项目依赖、PostgreSQL 17（含 citext 和 pgcrypto）和 Redis 6.2 以上。它优先使用 `~/.local/share/mo6ki/local-server` 中的工具，找不到时从 PATH 读取。数据库和 Redis 仅使用该用户目录内的 Unix 套接字。第一次启动会初始化独立的 moki_dev 并运行迁移，不读取线上数据库地址。
+
+`server/.local/` 下的客户端配置、开发密钥、验证码及本地配置均不可提交或分发。Debug 仅用于可信内网及虚构测试数据，HTTP 不加密。外部的 MOKI 环境变量会在此入口被清除。Apple 登录仍须在 `server/.local/.env` 单独配置下文所列 Apple 参数，开发收件箱不替代 Apple 授权。需要恢复线上 Debug 时，移走 `server/.local/Client.xcconfig` 后重新编译。Release 始终使用线上服务。
+
+### 在本地环境测试金币内购
+
+本地启动入口会在数据库迁移后，将 `moki_dev` 的 $0.99（155 金币）和 $1.99（325 金币）两档切换到 `zww_1` 和 `zww_2`。原商品保留供历史订单引用，其他五档不变。重新打开充值面板即可读取最新目录。正式环境的商品目录仍由通用迁移维护。
+
+真机测试使用 MoKi 的 Debug 配置。用拥有该 App 的开发团队签名，确认 App Store Connect 中的 App 与 Debug 的 Bundle ID 一致，并已创建上述两个消耗型商品。Xcode 的 Run → Options → StoreKit Configuration 保持 None。首次购买时使用沙盒测试账号，确认系统购买面板显示沙盒环境。
+
+当前服务端保存收据并对交易号去重，尚未向 Apple 校验收据。测试余额变化只能说明本地入账流程完成。
+
+## 手动启动常规 API（独立配置数据库与 SMTP）
 
 启动基础服务：
 
@@ -36,52 +80,65 @@ cd server
 
 本地配置保存在不会提交的 `.env` 中；可共享配置模板为 `.env.example`。
 
-## 邮箱登录
+## 登录注册与发布顺序
 
-MoKi 使用邮箱验证码登录，不提供密码登录或独立注册接口。用户在 App 输入邮箱并点击继续后，客户端自动调用：
+1. 在服务端执行 `.venv/bin/alembic upgrade head`，先给 `profiles` 增加规则版本和确认时间。历史账号不补写确认记录。Redis 需要支持 GETDEL 命令（6.2 及以上）。
+2. 通过部署环境注入 SMTP 和 Apple 密钥，再发布新版 API。新 App 使用独立的邮箱验证路径，避免误连旧版服务时提前建号。
+3. 用启用 Sign in with Apple 的签名配置发布客户端。App 的 `MoKiAppleSignInEnabled` 控制入口。老版 App 可继续通过 `/auth/sessions/email` 登录已完成资料的用户，新注册、Apple 登录和未完成资料的用户需升级。
 
-```http
-POST /api/v1/auth/email/code
-Content-Type: application/json
+### App 语言
 
-{"email":"user@example.com"}
-```
+iOS 从系统首选语言中匹配英语、西班牙语和简体中文，也支持为 App 单独指定语言。没有匹配项时使用英语。简体中文的桌面名称为「饭搭搭」。H5 请求中的 `Accept-Language` 使用 `en`、`es` 或 `zh-Hans`。验证码邮件、资料选项、城市、兴趣和邀请详情使用同一语言。中文协议与隐私政策打包在 App 内，更新官网条款时同步更新 `MoKi-H5/policies-zh.js`。
 
-普通验证码以规范化邮箱为键临时保存在 Redis 中，并由 TTL 自动过期；重发会覆盖旧验证码。提交邮箱和验证码即可登录，首次成功登录会在同一数据库事务中创建用户、邮箱身份和空白资料：
+创建饭局时，只有空白的默认名称按创建者语言生成。已保存的标题、昵称、个人简介和聊天内容保留原文。会话列表通过 `lastMessageType` 标明末条消息的类型，客户端只对礼物类型转换礼物名称。
 
-```http
-POST /api/v1/auth/sessions/email
-Content-Type: application/json
+本次语言更新复用现有的翻译表，不增加数据库迁移。先发布 API，再发布客户端。只更新客户端时，旧服务仍可能发出西班牙语邮件或返回未翻译的资料。
 
-{"email":"user@example.com","code":"123456"}
-```
+### 邮箱
 
-本地开发可通过 `MOKI_EMAIL_UNIVERSAL_CODE` 配置万能验证码。它只在登录验证时直接放行，不会在发送阶段生成，也不会写入 Redis 或数据库；使用万能验证码不要求事先发送普通验证码。
+普通用户使用 `MOKI_SMTP_HOST`、`MOKI_SMTP_FROM`、`MOKI_SMTP_USERNAME` 和 `MOKI_SMTP_PASSWORD`。默认使用端口 465 的 TLS 连接。若服务商使用 STARTTLS，设置 `MOKI_SMTP_PORT=587` 与 `MOKI_SMTP_STARTTLS=true`。服务未配置或投递失败返回 503，SMTP 受理不保证收件箱送达。
 
-登录成功只返回一个字符串 token，没有过期时间或 refresh token。服务端在 `auth_sessions` 中只保存 token 哈希，并且每个用户仅保留一个有效 token；再次登录会替换旧 token。iOS 将 token 写入 `UserDefaults`，后续请求携带：
+- `POST /api/v1/auth/email/code` 接收 email，返回 sent、retryAfterSeconds、expiresInSeconds。默认有效期 600 秒，重发间隔 60 秒。限频返回 429 和剩余时间。
+- `POST /api/v1/auth/verify/email` 接收 email、六位字符串 code。错误、过期、五次错误分别返回 code_invalid、code_expired、code_attempts_exceeded。重发成功后旧码失效，验证成功即原子消费。
 
-```http
-Authorization: Bearer <token>
-```
+### Apple 审核测试账号
 
-退出登录调用：
+使用单独的测试账号，先通过正常邮箱注册完成资料、偏好和规则确认。仅在服务端部署环境设置以下前三项，按需开启第四项，重启所有 API 实例后生效。固定码保留开头的零，不写入客户端、日志或仓库。
 
-```http
-DELETE /api/v1/auth/sessions/current
-Authorization: Bearer <token>
-```
+| 环境变量 | 值 |
+| --- | --- |
+| `MOKI_APP_REVIEW_EMAIL` | 测试账号已验证的完整邮箱 |
+| `MOKI_APP_REVIEW_BUSINESS_ID` | 同一账号在 `GET /api/v1/me` 响应中的 `businessId`，对应 `profiles.business_id` |
+| `MOKI_APP_REVIEW_CODE` | 为此账号单独生成的六位数字验证码 |
+| `MOKI_APP_REVIEW_SEND_EMAIL` | 默认 `false`。设为 `true` 后，仅向指定审核邮箱额外发送随机验证码 |
 
-服务端删除当前会话后，iOS 清除 `UserDefaults` 中的 token。客户端即使遇到网络错误也应完成本地清除。
+开启双码登录后，每次请求须由 SMTP 受理才会生效。固定码和邮件随机码共用有效期和五次错误上限，任意一个验证成功后，本次请求立即失效。固定码仍须匹配已验证的邮箱及账号编号。邮件随机码走普通邮箱登录流程。投递失败时保留上一次仍有效的请求。
 
-登录响应中的 `user.profileCompleted` 由基础资料和用餐偏好是否完成共同决定。第一步通过 `GET /api/v1/interests` 获取兴趣标签，第二步通过 `GET /api/v1/profile-preferences` 获取预算、饮食方式、忌口、语言和社交偏好，首次进入不默认选中任何偏好。前两步只在客户端暂存，最后统一调用 `PUT /api/v1/me/profile`，在一次数据库事务中保存完整资料。
+审核员先勾选协议，选择「Continue with email」或「Continuar con correo」，输入审核邮箱并点「Continue」或「Continuar」，在验证码页输入固定码。每次登录仍需从邮箱页面发起请求，无需收取邮件。请求沿用验证码有效期、重发冷却及五次错误限制。请求过期后重新发起即可，审核码不变。固定码无法创建账号、绑定其他身份或登录其他邮箱。
 
-认证相关环境变量示例和验证码 TTL 见 `.env.example`。本项目没有 `/auth/sessions/refresh` 接口，也不使用 challenge ID 或验证码消费状态。
+在 [App Store Connect 的审核信息](https://developer.apple.com/help/app-store-connect/reference/app-information/platform-version-information/) 中提供测试账号的登录凭据，可将以下说明放入 Notes。
 
-受保护接口返回 401 时，iOS 统一清除 `UserDefaults` 中的 token 并回到登录流程。主动退出即使网络请求失败也完成本地退出；账号删除只有在服务端确认删除后才清理本地资料。
+> Accept the agreement and select “Continue with email” (“Continuar con correo”). Enter the demo email and tap “Continue” (“Continuar”). Enter the six-digit code provided in the password field. No email access is required. If the code expires, tap “Resend code” (“Reenviar código”) and enter the same code.
 
-## Apple 登录与账号删除
+审核期间保持账号和配置有效。关闭时清空审核码并将审核编号设为 0，重启所有 API 实例。关闭期间审核会话不能通过后续鉴权。再次启用前可通过普通邮箱登录该测试账号来替换原会话。
 
-Apple 登录会把客户端取得的 identity token 和一次性 authorization code 发送到服务端。服务端使用 `MOKI_APPLE_CLIENT_ID`、`MOKI_APPLE_TEAM_ID`、`MOKI_APPLE_KEY_ID` 和 `MOKI_APPLE_PRIVATE_KEY` 向 Apple 换取 refresh token，并使用 `MOKI_APPLE_TOKEN_ENCRYPTION_KEY` 加密保存。Apple 用户删除账号时，服务端先调用 Apple `/auth/revoke`，成功后再执行本地账号删除；迁移前没有 refresh token 的 Apple 账号必须先重新登录一次。
+### Apple
+
+用实际应用标识配置 `MOKI_APPLE_CLIENT_ID`，当前 Bundle ID 为 `com.moki.dinner`。另需 `MOKI_APPLE_TEAM_ID`、`MOKI_APPLE_KEY_ID`、`MOKI_APPLE_PRIVATE_KEY` 和 Fernet 格式的 `MOKI_APPLE_TOKEN_ENCRYPTION_KEY`。私钥和加密密钥只保存在服务端。
+
+- `POST /api/v1/auth/apple/challenge` 获取五分钟内有效的一次性 nonce，通过桥接传给 Apple 系统授权请求。
+- `POST /api/v1/auth/sessions/apple` 接收 nonce、identityToken、authorizationCode 和可选的 fullName。服务端校验 Apple 签名、签发者、受众、时效和 nonce，再校验授权码换回的身份。优先匹配 Apple 标识，其次使用已验证邮箱，私密转发邮箱不推断为真实邮箱。
+- 删除 Apple 账号时先撤销刷新令牌，再删除本地账号。历史账号缺少刷新令牌时需重新授权。
+
+### 分流与恢复
+
+完整账号返回 token 和 user，直接进入首页。每个用户仅保留一个有效会话，服务端仅存会话令牌哈希。受保护接口返回 401 时清除会话。主动退出使用 `DELETE /api/v1/auth/sessions/current`。
+
+新用户和未完成资料的用户收到 registrationToken、draftKey、expiresInSeconds 及可选的 suggestedName。注册凭证在 Redis 保留一小时，不可作为登录令牌。资料选项由公开的 `GET /api/v1/interests` 和 `GET /api/v1/profile-preferences` 提供。本机钥匙串保存一份独立草稿，有效期内回到上次步骤。凭证过期后需要重新验证相同身份。草稿保留七天，完成登录或注册后清除，不保存验证码或规则确认状态。
+
+用户在社区规则页主动确认后，调用 `POST /api/v1/auth/registrations/complete`。请求包含 registrationToken 和 profile。后者沿用原资料字段 name、birth_date、interest_codes、meal_price_code、dietary_code、food_restriction_codes、food_restriction_notes、language_codes、social_code，并提交布尔值 `rulesAccepted=true` 和 `rulesVersion="2026-12-16"`。规则更新时同步修改 H5 版本和服务端校验值。旧版已登录但未填写完资料的用户通过 `PUT /api/v1/me/profile` 提交同样的资料和确认字段。
+
+账号、身份、资料、偏好、确认记录、金币账户和会话在同一个数据库事务内保存。若最终响应丢失且凭证已被消费，重新验证身份即可登录。不要在日志中记录验证码、临时凭证、Apple 授权码或会话令牌。
 
 ## 审核与安全
 

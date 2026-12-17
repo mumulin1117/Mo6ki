@@ -2,28 +2,21 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.plans import Location, location_translations
-from app.schemas.location import DiscoverLocationResponse
+from app.schemas.location import DiningAreaResponse, DiscoverLocationResponse
 
 
 async def list_discover_locations(
     db: AsyncSession,
     locale: str,
 ) -> list[DiscoverLocationResponse]:
-    localized_city = func.coalesce(
-        location_translations.c.city_name,
-        Location.city_name,
-    ).label("city")
-    position = func.row_number().over(
-        partition_by=(Location.country_code, Location.city_code),
-        order_by=Location.id,
-    ).label("position")
-    ranked_locations = (
+    # 区域显示本地化名称，查询始终使用原名，切换语言后仍能恢复筛选。
+    rows = await db.execute(
         select(
-            Location.id.label("location_id"),
             Location.country_code,
             Location.city_code,
-            localized_city,
-            position,
+            func.coalesce(location_translations.c.city_name, Location.city_name),
+            Location.area_name,
+            func.coalesce(location_translations.c.area_name, Location.area_name),
         )
         .outerjoin(
             location_translations,
@@ -32,24 +25,16 @@ async def list_discover_locations(
                 location_translations.c.locale == locale,
             ),
         )
-        .subquery()
+        .order_by(Location.id)
     )
-    rows = (
-        await db.execute(
-            select(
-                ranked_locations.c.country_code,
-                ranked_locations.c.city_code,
-                ranked_locations.c.city,
-            )
-            .where(ranked_locations.c.position == 1)
-            .order_by(ranked_locations.c.location_id)
-        )
-    ).all()
-    return [
-        DiscoverLocationResponse(
-            country_code=country_code,
-            city_code=city_code,
-            city=city,
-        )
-        for country_code, city_code, city in rows
-    ]
+    cities = {}
+    seen_areas = set()
+    for country, code, name, area, translated in rows:
+        key = (country, code)
+        if key not in cities:
+            cities[key] = DiscoverLocationResponse(country_code=country, city_code=code, city=name)
+        if not area or (key, area) in seen_areas:
+            continue
+        seen_areas.add((key, area))
+        cities[key].areas.append(DiningAreaResponse(code=area, name=translated))
+    return list(cities.values())

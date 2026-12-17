@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 def _to_camel(value: str) -> str:
@@ -26,10 +26,12 @@ class CreatePlanRequest(BaseModel):
     model_config = ConfigDict(alias_generator=_to_camel, populate_by_name=True)
 
     title: str | None = Field(default=None, max_length=120)
+    address: str | None = Field(default=None, max_length=300)
+    cover_jpeg_base64: str | None = Field(default=None, max_length=2097152, repr=False)
     access_mode: Literal["invitation", "public"]
     capacity: int = Field(ge=2, le=20)
     invited_business_ids: list[int] = Field(default_factory=list, max_length=20)
-    starts_at: datetime
+    starts_at: AwareDatetime
     city_code: str | None = Field(default=None, min_length=1, max_length=50)
     city_name: str | None = Field(default=None, min_length=1, max_length=100)
     area_name: str | None = Field(default=None, max_length=100)
@@ -58,6 +60,30 @@ class CreatePlanRequest(BaseModel):
         if self.access_mode == "public" and self.invited_business_ids:
             raise ValueError("Public dinners do not accept invitees during creation")
         return self
+
+
+class PlanEditRequest(BaseModel):
+    model_config = ConfigDict(alias_generator=_to_camel, str_strip_whitespace=True, extra="forbid")
+
+    version: int = Field(ge=1)
+    title: str = Field(min_length=1, max_length=120)
+    venue_name: str = Field(max_length=120)
+    address: str | None = Field(default=None, max_length=300)
+    starts_at: AwareDatetime
+    price_min: str | None = Field(default=None, pattern=r"^\d{1,8}(\.\d{1,2})?$")
+    price_max: str | None = Field(default=None, pattern=r"^\d{1,8}(\.\d{1,2})?$")
+    cover_jpeg_base64: str | None = Field(default=None, max_length=2097152, repr=False)
+
+
+class AdditionalInvitations(BaseModel):
+    invited_business_ids: list[int] = Field(alias="invitedBusinessIds", min_length=1, max_length=19)
+
+
+class DinnerFeedback(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    topic: Literal["overall", "restaurant", "conversation", "organization"]
+    text: str = Field(min_length=1, max_length=1000)
 
 
 class CreatePlanResponse(BaseModel):
@@ -89,7 +115,7 @@ class CreatePlanReportResponse(BaseModel):
 
 
 class SentInvitationUserResponse(PlanUserResponse):
-    status: Literal["pending", "accepted", "declined"]
+    status: Literal["pending", "accepted", "declined", "cancelled"]
 
 
 class SentInvitationDetailResponse(BaseModel):
@@ -104,6 +130,7 @@ class SentInvitationDetailResponse(BaseModel):
 
 
 class PlanDetailUserResponse(PlanUserResponse):
+    relationship: str | None = Field(default=None, description="当前用户与该同桌的饭后联系状态。")
     is_host: bool = Field(description="该用户是否为计划 Host。")
     is_viewer: bool = Field(description="是否为当前登录用户。")
     attendance_confirmed_at: datetime | None = Field(description="用户确认参加时间。")
@@ -117,6 +144,7 @@ class DiscoverPlanResponse(BaseModel):
     kind: str = Field(description="计划类型。")
     title: str = Field(description="计划标题。")
     description: str | None = Field(description="计划介绍。")
+    has_uploaded_cover: bool = False
     cover_image_url: str | None = Field(description="卡片背景图地址。")
     country_code: str = Field(description="位置所属国家的 ISO 3166-1 alpha-2 编码。")
     city_code: str = Field(description="用于发现页筛选的城市编码。")
@@ -144,11 +172,15 @@ class MyPlanResponse(BaseModel):
 
     id: UUID = Field(description="计划公开 ID。")
     title: str = Field(description="计划标题。")
+    has_uploaded_cover: bool = False
     cover_image_url: str | None = Field(description="列表卡片背景图地址。")
     starts_at: datetime = Field(description="计划开始时间。")
     area_name: str | None = Field(description="计划所在区域。")
     venue_name: str = Field(description="计划场所名称。")
     host_name: str | None = Field(description="Host 展示名称。")
+    city: str | None = None
+    city_code: str | None = None
+    viewer_invited: bool = False
     category: str = Field(description="upcoming、invitations 或 past。")
     status: str = Field(description="计划生命周期状态。")
     join_policy: str = Field(description="计划加入方式。")
@@ -157,12 +189,20 @@ class MyPlanResponse(BaseModel):
 
 
 class PlanDetailResponse(BaseModel):
+    join_policy: str
+    version: int
+    can_edit: bool
+    can_invite: bool
+    can_cancel_dinner: bool
+    invitees: list[SentInvitationUserResponse] = Field(default_factory=list)
+    feedback: DinnerFeedback | None = None
     model_config = ConfigDict(alias_generator=_to_camel, populate_by_name=True)
 
     id: UUID = Field(description="计划公开 ID。")
     kind: str = Field(description="计划类型。")
     title: str = Field(description="计划标题。")
     description: str | None = Field(description="计划介绍。")
+    has_uploaded_cover: bool = False
     cover_image_url: str | None = Field(description="详情页背景图地址。")
     status: str = Field(description="计划生命周期状态。")
     display_state: str = Field(description="当前用户对应的详情展示状态。")

@@ -1,8 +1,12 @@
 # Local server configuration
 server/.env
+server/.local/
 server/.venv/
 server/.pytest_cache/
 server/**/__pycache__/
+
+# 避免将 Apple 登录私钥提交到仓库。
+*.p8
 
 # DBeaver workspace metadata and credentials
 .dbeaver/

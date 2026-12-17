@@ -1,11 +1,17 @@
+from datetime import UTC, datetime
 from typing import Annotated
+
+from sqlalchemy import select
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import ModerationAdmin, get_authenticated_session, get_moderation_admin
+from app.api.v1.chats import manager
 from app.db.session import get_db
+from app.models.moderation import SupportRequest
 from app.schemas.moderation import (
+    SupportCreate, SupportReply, SupportResponse,
     AccountActionRequest,
     AccountActionResponse,
     AppealCreateRequest,
@@ -221,3 +227,56 @@ async def patch_safety_event(
     except ModerationError as error:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error)) from error
     return _safety_response(event)
+
+
+@router.post("/support", response_model=SupportResponse, status_code=201)
+async def submit_support_request(
+    payload: SupportCreate,
+    authenticated: Annotated[AuthenticatedSession, Depends(get_authenticated_session)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> SupportRequest:
+    ticket = SupportRequest(user_id=authenticated.user.id, message=payload.message)
+    db.add(ticket)
+    await db.commit()
+    return ticket
+
+
+@router.get("/support", response_model=list[SupportResponse])
+async def my_support_requests(
+    authenticated: Annotated[AuthenticatedSession, Depends(get_authenticated_session)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[SupportRequest]:
+    rows = await db.scalars(select(SupportRequest).where(
+        SupportRequest.user_id == authenticated.user.id
+    ).order_by(SupportRequest.id.desc()).limit(100))
+    return list(rows)
+
+
+@router.get("/admin/support", response_model=list[SupportResponse])
+async def pending_support_requests(
+    _: Annotated[ModerationAdmin, Depends(get_moderation_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[SupportRequest]:
+    rows = await db.scalars(select(SupportRequest).where(
+        SupportRequest.replied_at.is_(None)
+    ).order_by(SupportRequest.id).limit(100))
+    return list(rows)
+
+
+@router.put("/admin/support/{request_id}/reply", response_model=SupportResponse)
+async def reply_to_support_request(
+    request_id: int,
+    payload: SupportReply,
+    _: Annotated[ModerationAdmin, Depends(get_moderation_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> SupportRequest:
+    ticket = await db.get(SupportRequest, request_id, with_for_update=True)
+    if ticket is None:
+        raise HTTPException(404, detail="REQUEST_NOT_FOUND")
+    if ticket.replied_at is not None:
+        raise HTTPException(409, detail="ALREADY_REPLIED")
+    ticket.reply = payload.reply
+    ticket.replied_at = datetime.now(UTC)
+    await db.commit()
+    await manager.send_to_users([ticket.user_id], {"type": "support.replied"})
+    return ticket

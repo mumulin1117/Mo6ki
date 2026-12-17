@@ -52,11 +52,6 @@ jobs:
             - v2-bundle-{{ checksum "Gemfile.lock" }}
             - v2-bundle-
 
-      - restore_cache:
-          keys:
-            - v1-spm-{{ checksum "MoKi.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved" }}
-            - v1-spm-
-
       - run:
           name: Install Bundler and gems
           command: |
@@ -64,22 +59,10 @@ jobs:
             gem install bundler -v "$BUNDLER_VERSION" --no-document
             bundle check || bundle install
 
-      - run:
-          name: Resolve Swift Package dependencies
-          command: |
-            xcodebuild -resolvePackageDependencies \
-              -project "$XCODE_PROJECT_PATH" \
-              -scheme "$APP_SCHEME"
-
       - save_cache:
           paths:
             - vendor/bundle
           key: v2-bundle-{{ checksum "Gemfile.lock" }}
-
-      - save_cache:
-          paths:
-            - ~/Library/Developer/Xcode/DerivedData/SourcePackages
-          key: v1-spm-{{ checksum "MoKi.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved" }}
 
       - run:
           name: Build and upload

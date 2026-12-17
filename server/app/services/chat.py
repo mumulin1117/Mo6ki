@@ -8,7 +8,7 @@ from sqlalchemy.orm import aliased
 
 from app.models.chat import ChatMessage, Conversation, ConversationMember
 from app.models.gift import Gift, GiftSend, UserCoinAccount
-from app.models.identity import Profile, user_friendships
+from app.models.identity import Profile, user_blocks, user_friendships
 from app.schemas.chat import SendGiftPayload, SendMessagePayload
 
 
@@ -19,7 +19,9 @@ class ConversationRecord:
     name: str
     avatar_url: str | None
     last_message: str
+    last_message_type: str
     last_message_seq: int
+    peer_read_seq: int
     unread_count: int
     is_friend: bool
     updated_at: datetime
@@ -97,7 +99,9 @@ async def list_conversations(
                 Profile.name,
                 Profile.avatar_url,
                 last_message.body.label("last_message"),
+                last_message.type.label("last_message_type"),
                 Conversation.last_message_seq,
+                other_member.last_read_seq.label("peer_read_seq"),
                 unread_count.label("unread_count"),
                 _is_friend(current_user_id, other_member.user_id).label("is_friend"),
                 Conversation.updated_at,
@@ -138,7 +142,9 @@ async def list_conversations(
             name=row.name,
             avatar_url=row.avatar_url,
             last_message=row.last_message,
+            last_message_type=row.last_message_type,
             last_message_seq=row.last_message_seq,
+            peer_read_seq=row.peer_read_seq,
             unread_count=max(0, row.unread_count),
             is_friend=row.is_friend,
             updated_at=row.updated_at,
@@ -151,7 +157,8 @@ async def mark_conversation_read(
     db: AsyncSession,
     current_user_id: int,
     conversation_id: UUID,
-) -> None:
+    through: int | None = None,
+) -> tuple[int, int | None]:
     member = await db.scalar(
         select(ConversationMember)
         .join(Conversation, Conversation.id == ConversationMember.conversation_id)
@@ -166,8 +173,29 @@ async def mark_conversation_read(
     conversation = await db.get(Conversation, conversation_id)
     if conversation is None:
         raise ChatActionError("CONVERSATION_NOT_FOUND")
-    member.last_read_seq = conversation.last_message_seq
+    # 只确认实际展示过的序号，避免并发到达的新消息被提前标为已读。
+    sequence = conversation.last_message_seq
+    if through is not None:
+        sequence = min(sequence, through)
+    member.last_read_seq = max(member.last_read_seq, sequence)
+    peer_id = await db.scalar(
+        select(ConversationMember.user_id).where(
+            ConversationMember.conversation_id == conversation_id,
+            ConversationMember.user_id != current_user_id,
+        )
+    )
     await db.commit()
+    return member.last_read_seq, peer_id
+
+
+async def _check_recipient(db: AsyncSession, sender: int, recipient: int) -> None:
+    # 删除好友后历史会话仍在，屏蔽必须同时阻止旧会话和新会话发消息、扣款。
+    blocked = await db.scalar(select(exists().where(or_(
+        and_(user_blocks.c.blocker_user_id == sender, user_blocks.c.blocked_user_id == recipient),
+        and_(user_blocks.c.blocker_user_id == recipient, user_blocks.c.blocked_user_id == sender),
+    ))))
+    if blocked:
+        raise ChatActionError("RECIPIENT_NOT_FOUND")
 
 
 async def _resolve_direct_conversation(
@@ -199,6 +227,7 @@ async def _resolve_direct_conversation(
         )
         if target_user_id is None:
             raise ChatActionError("RECIPIENT_NOT_FOUND")
+        await _check_recipient(db, current_user_id, target_user_id)
         return conversation, target_user_id
 
     target_user_id = await db.scalar(
@@ -210,6 +239,7 @@ async def _resolve_direct_conversation(
     )
     if target_user_id is None:
         raise ChatActionError("RECIPIENT_NOT_FOUND")
+    await _check_recipient(db, current_user_id, target_user_id)
     lower_user_id, upper_user_id = sorted((current_user_id, target_user_id))
     await db.scalar(
         select(
@@ -303,6 +333,8 @@ async def send_message(
     db: AsyncSession,
     current_user_id: int,
     payload: SendMessagePayload,
+    *,
+    image: bytes | None = None,
 ) -> tuple[MessageRecord, list[int]]:
     normalized_body = payload.body.strip()
     if not normalized_body or len(normalized_body) > 2000:
@@ -315,6 +347,8 @@ async def send_message(
         )
     )
     if existing_message is not None:
+        if (image is not None) != (existing_message.type == "image"):
+            raise ChatActionError("INVALID_MESSAGE_BODY")
         profile = await db.get(Profile, existing_message.sender_id)
         if profile is None or profile.name is None:
             raise ChatActionError("PROFILE_NOT_FOUND")
@@ -330,12 +364,14 @@ async def send_message(
         )
         return _message_record(existing_message, profile), member_ids
 
-    conversation, _ = await _resolve_direct_conversation(
+    conversation, recipient_id = await _resolve_direct_conversation(
         db,
         current_user_id,
         payload.conversation_id,
         payload.recipient_business_id,
     )
+    if image is not None and not await db.scalar(select(_is_friend(current_user_id, recipient_id))):
+        raise ChatActionError("RECIPIENT_NOT_FOUND")
 
     conversation.last_message_seq += 1
     conversation.updated_at = datetime.now(UTC)
@@ -344,8 +380,9 @@ async def send_message(
         sender_id=current_user_id,
         client_message_id=payload.client_message_id,
         seq=conversation.last_message_seq,
-        type="text",
+        type="image" if image is not None else "text",
         body=normalized_body,
+        image_jpeg=image,
     )
     db.add(message)
     await db.flush()

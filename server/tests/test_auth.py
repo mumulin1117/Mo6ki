@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from contextlib import AbstractAsyncContextManager
+from contextlib import nullcontext
 from dataclasses import dataclass, field
-from typing import Any
+from datetime import UTC, date, datetime
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
+from pydantic import SecretStr
 
 from app.api.dependencies import get_authenticated_session
 from app.core.config import settings
+from app.schemas.auth import PendingRegistration
 from app.core.redis import get_redis
 from app.core.security import hash_auth_token
 from app.db.session import get_db
@@ -19,108 +22,87 @@ from app.services import auth as auth_service
 from app.services.auth import AuthenticatedSession
 
 
-class BeginContext(AbstractAsyncContextManager[None]):
-    async def __aenter__(self) -> None:
-        return None
-
-    async def __aexit__(self, *args: object) -> None:
-        return None
-
-
-@dataclass
-class FakeAuthDb:
-    scalar_results: list[Any]
-    added: list[Any] = field(default_factory=list)
-    next_user_id: int = 41
-    next_business_id: int = 60000
-
-    def begin(self) -> BeginContext:
-        return BeginContext()
-
-    async def scalar(self, _statement: object) -> Any:
-        return self.scalar_results.pop(0)
-
-    def add(self, value: Any) -> None:
-        self.added.append(value)
-
-    def add_all(self, values: tuple[Any, ...]) -> None:
-        self.added.extend(values)
-
-    async def flush(self) -> None:
-        for value in self.added:
-            if isinstance(value, User) and value.id is None:
-                value.id = self.next_user_id
-            if isinstance(value, Profile):
-                if value.user_id is None:
-                    value.user_id = self.next_user_id
-                if value.business_id is None:
-                    value.business_id = self.next_business_id
-
-
 @pytest.mark.asyncio
-async def test_first_email_login_creates_user_identity_profile_and_session(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    db = FakeAuthDb([None, None])
-    monkeypatch.setattr(auth_service, "generate_auth_token", lambda: "moki_first")
-
-    token, user = await auth_service.create_email_session(  # type: ignore[arg-type]
-        db, "person@example.com"
-    )
-
-    assert token == "moki_first"
-    assert user.email == "person@example.com"
-    assert user.profile is not None
-    assert user.profile.user_id == user.id
-    identities = [value for value in db.added if isinstance(value, AuthIdentity)]
-    sessions = [value for value in db.added if isinstance(value, AuthSession)]
-    assert len(identities) == 1
-    assert identities[0].provider_subject == "person@example.com"
-    assert len(sessions) == 1
-    assert sessions[0].user_id == user.id
-    assert sessions[0].token_hash == hash_auth_token(token)
-
-
-@pytest.mark.asyncio
-async def test_repeat_login_reuses_account_and_replaces_old_token(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_review_requires_existing_verified_account_and_matching_id(monkeypatch: pytest.MonkeyPatch) -> None:
     user = _user()
-    identity = AuthIdentity(
-        id=5,
-        user_id=user.id,
-        provider="email",
-        provider_subject=user.email,
-        verified_at=user.email_verified_at,
-    )
-    identity.user = user
-    existing_session = AuthSession(
-        id="a9fb012a-a87f-4706-b69f-f3e0bf4e0fd2",
-        user_id=user.id,
-        token_hash=hash_auth_token("moki_old"),
-    )
-    db = FakeAuthDb([identity, existing_session])
-    monkeypatch.setattr(auth_service, "generate_auth_token", lambda: "moki_new")
+    monkeypatch.setattr(settings, "app_review_email", user.email)
+    monkeypatch.setattr(settings, "app_review_business_id", user.profile.business_id)
+    monkeypatch.setattr(settings, "app_review_code", SecretStr("012345"))
+    db = MagicMock()
+    db.begin.return_value = nullcontext()
+    redis = AsyncMock()
+    verified = auth_service.VerifiedIdentity("email", user.email, user.email, is_review=True)
+    identity = AuthIdentity(user_id=user.id, provider="email", provider_subject=user.email)
+    db.scalar = AsyncMock(side_effect=[None, None, identity, user])
+    with pytest.raises(auth_service.AccountUnavailableError):
+        await auth_service.identify_account(db, redis, verified)
+    with pytest.raises(auth_service.AccountUnavailableError):
+        await auth_service.identify_account(db, redis, verified)
+    db.add.assert_not_called()
+    redis.set.assert_not_awaited()
 
-    token, returned_user = await auth_service.create_email_session(  # type: ignore[arg-type]
-        db, "person@example.com"
-    )
+    user.email_verified_at = datetime.now(UTC)
+    user.profile.name = "Demo"
+    user.profile.birth_date = date(1992, 1, 2)
+    user.profile.meal_price_preference_id = 1
+    user.profile.dietary_preference_id = 2
+    user.profile.social_preference_id = 3
+    db.get = AsyncMock(return_value=object())
+    db.flush = AsyncMock()
+    db.scalar = AsyncMock(side_effect=[identity, user, None])
+    result = await auth_service.identify_account(db, redis, verified)
+    assert result.token.startswith(auth_service.REVIEW_TOKEN_PREFIX)
+    assert result.user.business_id == user.profile.business_id
+    monkeypatch.setattr(settings, "app_review_business_id", user.profile.business_id + 1)
+    db.scalar = AsyncMock(side_effect=[identity, user])
+    with pytest.raises(auth_service.AccountUnavailableError):
+        await auth_service.identify_account(db, redis, verified)
+    monkeypatch.setattr(settings, "app_review_business_id", 0)
+    db.scalar = AsyncMock(return_value=AuthSession(user=user))
+    assert await auth_service.find_authenticated_session(db, result.token) is None
 
-    assert token == "moki_new"
-    assert returned_user is user
-    assert existing_session.token_hash == hash_auth_token("moki_new")
-    assert not any(isinstance(value, User) for value in db.added)
-    assert not any(isinstance(value, AuthSession) for value in db.added)
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", ["email", "apple"])
+async def test_verification_does_not_create_an_account(provider: str) -> None:
+    db = MagicMock()
+    db.begin.return_value = nullcontext()
+    db.scalar = AsyncMock(return_value=None)
+    redis = AsyncMock()
+    email = "person@example.com"
+    subject = email if provider == "email" else "apple-user"
+    verified = auth_service.VerifiedIdentity(provider, subject, email)
+    result = await auth_service.identify_account(db, redis, verified)
+    assert isinstance(result, PendingRegistration)
+    assert result.registration_token
+    assert result.expires_in_seconds == auth_service.REGISTRATION_SECONDS
+    redis.set.assert_awaited_once()
+    db.add.assert_not_called()
+    db.flush.assert_not_called()
 
 
-@dataclass
-class FakeRedis:
-    values: dict[str, str] = field(default_factory=dict)
-    get_calls: int = 0
-
-    async def get(self, key: str) -> str | None:
-        self.get_calls += 1
-        return self.values.get(key)
+@pytest.mark.asyncio
+async def test_repeat_login_reuses_account_and_replaces_old_token() -> None:
+    user = _user()
+    user.profile.name = "Alex"
+    user.profile.birth_date = date(1992, 1, 2)
+    user.profile.meal_price_preference_id = 1
+    user.profile.dietary_preference_id = 2
+    user.profile.social_preference_id = 3
+    identity = AuthIdentity(user_id=user.id, provider="email", provider_subject=user.email)
+    session = AuthSession(user_id=user.id, token_hash=hash_auth_token("moki_old"))
+    db = MagicMock()
+    db.begin.return_value = nullcontext()
+    db.scalar = AsyncMock(side_effect=[identity, user, session])
+    db.get = AsyncMock(return_value=object())
+    db.flush = AsyncMock()
+    redis = AsyncMock()
+    verified = auth_service.VerifiedIdentity("email", user.email, user.email)
+    result = await auth_service.identify_account(db, redis, verified)
+    assert result.user.profile_completed
+    assert session.token_hash == hash_auth_token(result.token)
+    db.add.assert_not_called()
+    redis.set.assert_not_called()
 
 
 @dataclass
@@ -145,50 +127,39 @@ async def client() -> AsyncIterator[httpx.AsyncClient]:
 
 
 @pytest.mark.asyncio
-async def test_universal_code_login_does_not_require_redis_entry(
-    client: httpx.AsyncClient,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    redis = FakeRedis()
-    endpoint_db = FakeEndpointDb()
-
-    async def override_redis() -> AsyncIterator[FakeRedis]:
-        yield redis
-
-    async def override_db() -> AsyncIterator[FakeEndpointDb]:
-        yield endpoint_db
-
-    async def fake_create_session(_db: object, email: str) -> tuple[str, User]:
-        assert email == "person@example.com"
-        return "moki_returned", _user()
-
-    app.dependency_overrides[get_redis] = override_redis
-    app.dependency_overrides[get_db] = override_db
-    monkeypatch.setattr(settings, "email_universal_code", "888888")
-    monkeypatch.setattr(
-        "app.api.v1.auth.create_email_session", fake_create_session
-    )
-
+@pytest.mark.parametrize("reason", ["code_expired", "code_invalid", "code_attempts_exceeded"])
+async def test_rejected_code_never_creates_a_session(client: httpx.AsyncClient, reason: str) -> None:
+    redis = AsyncMock()
+    redis.eval.return_value = reason
+    db = MagicMock()
+    app.dependency_overrides[get_redis] = lambda: redis
+    app.dependency_overrides[get_db] = lambda: db
     response = await client.post(
-        "/api/v1/auth/sessions/email",
-        json={"email": " Person@Example.COM ", "code": "888888"},
+        "/api/v1/auth/verify/email", json={"email": "person@example.com", "code": "123456"}
     )
+    assert response.status_code == 401
+    assert response.json()["detail"] == reason
+    db.begin.assert_not_called()
 
-    assert response.status_code == 200
-    assert response.json() == {
-        "token": "moki_returned",
-        "user": {
-            "businessId": 60000,
-            "email": "person@example.com",
-            "status": "active",
-            "name": None,
-            "bio": None,
-            "avatarUrl": None,
-            "cityCode": None,
-            "profileCompleted": False,
-        },
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("accepted", [False, "true", 1, None])
+async def test_registration_requires_explicit_consent(client: httpx.AsyncClient, accepted: object) -> None:
+    redis = AsyncMock()
+    app.dependency_overrides[get_redis] = lambda: redis
+    app.dependency_overrides[get_db] = lambda: MagicMock()
+    profile = {
+        "name": "Alex", "birth_date": "1992-01-02", "meal_price_code": "standard",
+        "dietary_code": "any", "language_codes": ["es"], "social_code": "quiet",
+        "food_restriction_codes": ["none"], "rulesVersion": "2026-12-16", "rulesAccepted": accepted,
     }
-    assert redis.get_calls == 0
+    response = await client.post(
+        "/api/v1/auth/registrations/complete",
+        json={"registrationToken": "a" * 64, "profile": profile},
+    )
+    assert response.status_code == 422
+    assert any(error["loc"][-1] == "rulesAccepted" for error in response.json()["detail"])
+    redis.get.assert_not_awaited()
 
 
 @pytest.mark.asyncio

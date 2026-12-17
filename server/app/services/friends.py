@@ -1,25 +1,31 @@
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
-from sqlalchemy import and_, delete, exists, func, or_, select
+from sqlalchemy import and_, case, delete, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.orm import aliased
 
+from app.models.gift import Gift, GiftSend
 from app.models.identity import (
     Interest,
     Profile,
+    User,
+    interest_translations,
     user_blocks,
     user_friend_requests,
     user_friendships,
     user_reports,
     user_interests,
 )
-from app.models.plans import Location, Plan, PlanMembership
+from app.models.plans import Location, Plan, PlanMembership, Venue, location_translations
+from app.schemas.friend import FriendRequestNotice
 
 
 @dataclass(frozen=True, slots=True)
 class FriendPersonRecord:
+    user_id: int
+    age: int | None
     business_id: int
     name: str
     avatar_url: str | None
@@ -51,6 +57,8 @@ class FriendProfileRecord:
     bio: str | None
     relationship: str
     dinners_together: int
+    shared_dinners: list[dict]
+    received_gifts: list[dict]
     interests: list[FriendProfileInterestRecord]
 
 
@@ -86,12 +94,54 @@ def _block_condition(current_user_id: int):
     )
 
 
-def _person_columns(current_user_id: int):
-    interest_name = (
-        select(Interest.name)
+async def tablemate_relationships(
+    db: AsyncSession, current_user_id: int, member_ids: list[int],
+) -> dict[int, str]:
+    # 历史饭局按本场成员查询，不能根据最近一场同桌或好友列表的分页推断。
+    outgoing = exists().where(
+        user_friend_requests.c.requester_user_id == current_user_id,
+        user_friend_requests.c.recipient_user_id == Profile.user_id,
+    )
+    incoming = exists().where(
+        user_friend_requests.c.requester_user_id == Profile.user_id,
+        user_friend_requests.c.recipient_user_id == current_user_id,
+    )
+    relationship = case(
+        (exists().where(_block_condition(current_user_id)), "unavailable"),
+        (exists().where(_friendship_condition(current_user_id)), "friend"),
+        (outgoing, "outgoing_request"),
+        (incoming, "incoming_request"),
+        else_="none",
+    )
+    rows = await db.execute(
+        select(Profile.user_id, relationship).where(
+            Profile.user_id.in_(member_ids), Profile.user_id != current_user_id,
+        )
+    )
+    return {user_id: state for user_id, state in rows}
+
+
+def _localized_interests(locale: str):
+    return (
+        select(func.coalesce(interest_translations.c.name, Interest.name).label("name"), Interest.icon_path)
+        .select_from(Interest)
         .join(user_interests, user_interests.c.interest_id == Interest.id)
-        .where(user_interests.c.user_id == Profile.user_id)
+        .outerjoin(
+            interest_translations,
+            and_(
+                interest_translations.c.interest_id == Interest.id,
+                interest_translations.c.locale == locale,
+            ),
+        )
         .order_by(Interest.sort_order, Interest.id)
+    )
+
+
+def _person_columns(current_user_id: int, locale: str):
+    interests = _localized_interests(locale)
+    interest_name = (
+        interests.with_only_columns(interests.selected_columns.name)
+        .where(user_interests.c.user_id == Profile.user_id)
         .limit(1)
         .correlate(Profile)
         .scalar_subquery()
@@ -122,6 +172,8 @@ def _person_columns(current_user_id: int):
         .correlate(Profile)
     )
     return (
+        Profile.user_id,
+        Profile.birth_date,
         Profile.business_id,
         Profile.name,
         Profile.avatar_url,
@@ -130,6 +182,13 @@ def _person_columns(current_user_id: int):
         has_outgoing_request.label("has_outgoing_request"),
         has_incoming_request.label("has_incoming_request"),
     )
+
+
+def _age(birthday: date | None) -> int | None:
+    if birthday is None:
+        return None
+    today = date.today()
+    return today.year - birthday.year - ((today.month, today.day) < (birthday.month, birthday.day))
 
 
 def _record(row, relationship: str | None = None) -> FriendPersonRecord:
@@ -142,6 +201,8 @@ def _record(row, relationship: str | None = None) -> FriendPersonRecord:
         else:
             resolved_relationship = "none"
     return FriendPersonRecord(
+        user_id=row.user_id,
+        age=_age(row.birth_date),
         business_id=row.business_id,
         name=row.name,
         avatar_url=row.avatar_url,
@@ -155,6 +216,7 @@ async def get_friend_profile(
     db: AsyncSession,
     current_user_id: int,
     target_business_id: int,
+    locale: str = "en",
 ) -> FriendProfileRecord:
     profile = await db.scalar(
         select(Profile).where(
@@ -175,6 +237,11 @@ async def get_friend_profile(
             )
         )
     )
+    if not is_blocked and await db.scalar(select(exists().where(
+        user_blocks.c.blocker_user_id == profile.user_id,
+        user_blocks.c.blocked_user_id == current_user_id,
+    ))):
+        raise FriendActionError("PROFILE_NOT_FOUND")
     is_friend = await db.scalar(
         select(
             exists().where(
@@ -237,7 +304,15 @@ async def get_friend_profile(
     city_name = None
     if profile.city_code:
         city_name = await db.scalar(
-            select(Location.city_name)
+            select(func.coalesce(location_translations.c.city_name, Location.city_name))
+            .select_from(Location)
+            .outerjoin(
+                location_translations,
+                and_(
+                    location_translations.c.location_id == Location.id,
+                    location_translations.c.locale == locale,
+                ),
+            )
             .where(Location.city_code == profile.city_code)
             .order_by(Location.id)
             .limit(1)
@@ -245,25 +320,66 @@ async def get_friend_profile(
 
     interest_rows = (
         await db.execute(
-            select(Interest.name, Interest.icon_path)
-            .join(user_interests, user_interests.c.interest_id == Interest.id)
-            .where(user_interests.c.user_id == profile.user_id)
-            .order_by(Interest.sort_order, Interest.id)
+            _localized_interests(locale).where(user_interests.c.user_id == profile.user_id)
         )
     ).all()
-    age = None
-    if profile.birth_date is not None:
-        today = date.today()
-        age = today.year - profile.birth_date.year - (
-            (today.month, today.day)
-            < (profile.birth_date.month, profile.birth_date.day)
+    # 仅展示双方实际参加并完成的饭局，不公开任一方的完整行程。
+    shared_dinners = []
+    if dinners_together and relationship == "friend" and not profile.private_dinner_history:
+        rows = await db.execute(
+            select(
+                Plan.id, Plan.public_id, Plan.title, Plan.starts_at, Plan.cover_image_url, Plan.has_uploaded_cover,
+                Location.city_code, Location.city_name,
+                func.coalesce(location_translations.c.area_name, Location.area_name,
+                              location_translations.c.city_name, Location.city_name).label("area"),
+            )
+            .select_from(Plan)
+            .join(Venue, Venue.id == Plan.venue_id)
+            .join(Location, Location.id == Venue.location_id)
+            .outerjoin(location_translations, and_(
+                location_translations.c.location_id == Location.id,
+                location_translations.c.locale == locale,
+            ))
+            .where(Plan.status == "completed", current_is_participant, target_is_participant)
+            .order_by(Plan.starts_at.desc()).limit(50)
         )
+        # 仅批量加载双方共同饭局的同桌，不展示与当前用户互相拉黑的成员。
+        meals = {}
+        for row in rows:
+            meals[row.id] = {
+                "id": row.public_id, "title": row.title, "startsAt": row.starts_at,
+                "coverImageUrl": row.cover_image_url, "hasUploadedCover": row.has_uploaded_cover,
+                "areaName": row.area, "cityCode": row.city_code, "city": row.city_name, "users": [],
+            }
+        members = await db.execute(
+            select(PlanMembership.plan_id, Profile.business_id, Profile.name, Profile.avatar_url)
+            .join(Profile, Profile.user_id == PlanMembership.user_id)
+            .where(PlanMembership.plan_id.in_(list(meals)), PlanMembership.status == "active",
+                   Profile.user_id != current_user_id, ~exists().where(_block_condition(current_user_id)))
+            .order_by(PlanMembership.plan_id, PlanMembership.activated_at, Profile.user_id)
+        )
+        for plan_id, business_id, name, avatar_url in members:
+            meals[plan_id]["users"].append({"businessId": business_id, "name": name, "avatarUrl": avatar_url})
+        shared_dinners = list(meals.values())
+    received_gifts = []
+    if relationship != "blocked":
+        rows = await db.execute(
+            select(Gift.name, Gift.image_path, func.count(GiftSend.id).label("quantity"))
+            .join(GiftSend, GiftSend.gift_id == Gift.id)
+            .where(GiftSend.recipient_id == profile.user_id)
+            .group_by(Gift.id).order_by(Gift.sort_order, Gift.id)
+        )
+        received_gifts = [
+            dict(name=row.name, image_path=row.image_path, quantity=row.quantity) for row in rows
+        ]
 
     return FriendProfileRecord(
         business_id=profile.business_id,
         name=profile.name,
         avatar_url=profile.avatar_url,
-        age=age,
+        age=_age(profile.birth_date),
+        shared_dinners=shared_dinners,
+        received_gifts=received_gifts,
         city_name=city_name,
         bio=profile.bio,
         relationship=relationship,
@@ -275,11 +391,40 @@ async def get_friend_profile(
     )
 
 
+async def list_friend_request_notices(
+    db: AsyncSession, current_user_id: int,
+) -> list[FriendRequestNotice]:
+    # 直接读取待处理关系。接受、忽略或撤回后，申请自动从消息页消失。
+    requests = user_friend_requests.c
+    incoming = requests.recipient_user_id == current_user_id
+    outgoing = requests.requester_user_id == current_user_id
+    peer_id = case((incoming, requests.requester_user_id), else_=requests.recipient_user_id)
+    rows = await db.execute(
+        select(
+            Profile.business_id, Profile.name, Profile.avatar_url,
+            incoming.label("incoming"), requests.created_at,
+        )
+        .select_from(user_friend_requests)
+        .join(Profile, Profile.user_id == peer_id)
+        .join(User, User.id == Profile.user_id)
+        .where(
+            or_(incoming, outgoing),
+            Profile.name.is_not(None),
+            User.status == "active",
+            ~exists().where(_block_condition(current_user_id)).correlate(Profile),
+            ~exists().where(_friendship_condition(current_user_id)).correlate(Profile),
+        )
+        .order_by(requests.created_at.desc(), Profile.business_id)
+    )
+    return [FriendRequestNotice(**row) for row in rows.mappings()]
+
+
 async def get_friends_overview(
     db: AsyncSession,
     current_user_id: int,
+    locale: str = "en",
 ) -> FriendsOverviewRecord:
-    person_columns = _person_columns(current_user_id)
+    person_columns = _person_columns(current_user_id, locale)
     friend_rows = (
         await db.execute(
             select(*person_columns)
@@ -338,9 +483,6 @@ async def get_friends_overview(
                 Profile.user_id != current_user_id,
                 Profile.name.is_not(None),
                 or_(is_latest_plan_host, is_latest_plan_member),
-                ~exists()
-                .where(_friendship_condition(current_user_id))
-                .correlate(Profile),
                 ~exists().where(_block_condition(current_user_id)).correlate(Profile),
             )
             .order_by(Profile.name, Profile.user_id)

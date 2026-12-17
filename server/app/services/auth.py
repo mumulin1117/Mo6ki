@@ -1,10 +1,15 @@
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
+import hashlib
+import json
+import secrets
 
+from redis.asyncio import Redis
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.config import settings
 from app.core.security import generate_auth_token, hash_auth_token
 from app.models.chat import ChatMessage, ConversationMember
 from app.models.identity import (
@@ -21,7 +26,10 @@ from app.models.identity import (
 )
 from app.models.gift import CoinPurchase, UserCoinAccount
 from app.models.plans import Plan, PlanMembership
-from app.schemas.auth import CurrentUserResponse
+from app.models.moderation import SupportRequest
+from app.schemas.auth import CurrentUserResponse, EmailSessionResponse, PendingRegistration
+from app.schemas.profile import ConfirmedProfileRequest
+from app.services.profiles import complete_profile_setup
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,6 +46,7 @@ async def delete_account(db: AsyncSession, user: User) -> None:
     now = datetime.now(UTC)
     user_id = user.id
 
+    await db.execute(delete(SupportRequest).where(SupportRequest.user_id == user_id))
     await db.execute(delete(AuthSession).where(AuthSession.user_id == user_id))
     await db.execute(delete(AuthIdentity).where(AuthIdentity.user_id == user_id))
     await db.execute(delete(user_interests).where(user_interests.c.user_id == user_id))
@@ -106,6 +115,8 @@ async def delete_account(db: AsyncSession, user: User) -> None:
         profile.dietary_preference_id = None
         profile.social_preference_id = None
         profile.food_restriction_notes = None
+        profile.community_rules_version = None
+        profile.community_rules_accepted_at = None
         profile.updated_at = now
 
     user.email = None
@@ -130,6 +141,8 @@ def serialize_current_user(user: User) -> CurrentUserResponse:
         bio=profile.bio,
         avatar_url=profile.avatar_url,
         city_code=profile.city_code,
+        dinner_notifications=profile.dinner_notifications,
+        private_dinner_history=profile.private_dinner_history,
         profile_completed=(
             profile.name is not None
             and profile.birth_date is not None
@@ -140,147 +153,167 @@ def serialize_current_user(user: User) -> CurrentUserResponse:
     )
 
 
-async def create_email_session(db: AsyncSession, email: str) -> tuple[str, User]:
-    now = datetime.now(UTC)
-    token = generate_auth_token()
-    token_hash = hash_auth_token(token)
+@dataclass(frozen=True, slots=True)
+class VerifiedIdentity:
+    provider: str
+    subject: str
+    email: str | None
+    encrypted_refresh_token: str | None = None
+    is_review: bool = False
 
-    async with db.begin():
-        identity = await db.scalar(
-            select(AuthIdentity)
-            .where(
-                AuthIdentity.provider == "email",
-                AuthIdentity.provider_subject == email,
-            )
-            .options(selectinload(AuthIdentity.user).selectinload(User.profile))
+
+class RegistrationExpired(Exception):
+    pass
+
+
+class IdentityConflict(Exception):
+    pass
+
+
+REGISTRATION_SECONDS = 3600
+REVIEW_TOKEN_PREFIX = "moki_review."
+
+
+def _is_review_account(user: User | None) -> bool:
+    if user is None or user.status != "active" or not user.email or not user.email_verified_at:
+        return False
+    if settings.review_code_for(user.email) is None or user.profile is None:
+        return False
+    return (
+        user.profile.business_id == settings.app_review_business_id
+        and serialize_current_user(user).profile_completed
+    )
+
+
+async def _find_account(db: AsyncSession, verified: VerifiedIdentity) -> tuple[User | None, AuthIdentity | None]:
+    # Apple 稳定标识优先。仅在首次绑定时按已验证的邮箱匹配，不能覆盖已有绑定。
+    identity = await db.scalar(
+        select(AuthIdentity).where(
+            AuthIdentity.provider == verified.provider,
+            AuthIdentity.provider_subject == verified.subject,
         )
-
-        if identity is None:
-            user = User(
-                email=email,
-                email_verified_at=now,
-                last_active_at=now,
+    )
+    if identity is not None:
+        match = User.id == identity.user_id
+    elif verified.email:
+        match = User.email == verified.email
+    else:
+        return None, None
+    user = await db.scalar(
+        select(User).where(match).options(selectinload(User.profile)).with_for_update()
+    )
+    if user is None:
+        if identity is not None:
+            raise AccountUnavailableError
+        return None, None
+    if user.status not in {"active", "restricted"}:
+        raise AccountUnavailableError
+    if identity is None:
+        linked = await db.scalar(
+            select(AuthIdentity).where(
+                AuthIdentity.user_id == user.id, AuthIdentity.provider == verified.provider,
             )
+        )
+        if linked is not None:
+            if linked.provider_subject != verified.subject:
+                raise IdentityConflict
+            identity = linked
+    return user, identity
+
+
+async def _issue_session(
+    db: AsyncSession, user: User, identity: AuthIdentity | None, verified: VerifiedIdentity,
+) -> EmailSessionResponse:
+    now = datetime.now(UTC)
+    if identity is None:
+        identity = AuthIdentity(
+            user_id=user.id, provider=verified.provider, provider_subject=verified.subject,
+            verified_at=now,
+        )
+        db.add(identity)
+    identity.last_authenticated_at = now
+    if verified.provider == "apple":
+        identity.apple_refresh_token = verified.encrypted_refresh_token
+    if verified.email and not user.email:
+        user.email = verified.email
+    if verified.email and user.email == verified.email and not user.email_verified_at:
+        user.email_verified_at = now
+    user.last_active_at = now
+    if await db.get(UserCoinAccount, user.id) is None:
+        db.add(UserCoinAccount(user_id=user.id))
+    if verified.is_review:
+        token = REVIEW_TOKEN_PREFIX + secrets.token_urlsafe(32)
+    else:
+        token = generate_auth_token()
+    current = await db.scalar(select(AuthSession).where(AuthSession.user_id == user.id))
+    if current is None:
+        db.add(AuthSession(user_id=user.id, token_hash=hash_auth_token(token)))
+    else:
+        current.token_hash = hash_auth_token(token)
+    await db.flush()
+    return EmailSessionResponse(token=token, user=serialize_current_user(user))
+
+
+async def identify_account(
+    db: AsyncSession, redis: Redis, verified: VerifiedIdentity, suggested_name: str | None = None,
+) -> EmailSessionResponse | PendingRegistration:
+    async with db.begin():
+        user, identity = await _find_account(db, verified)
+        if verified.is_review:
+            # 固定码只可登录预先准备好的审核账号，禁止建号、补资料或新增邮箱绑定。
+            if verified.provider != "email" or identity is None or not _is_review_account(user):
+                raise AccountUnavailableError
+            return await _issue_session(db, user, identity, verified)
+        if user is not None and user.profile is not None:
+            if serialize_current_user(user).profile_completed:
+                return await _issue_session(db, user, identity, verified)
+            suggested_name = user.profile.name or suggested_name
+
+    # 未完成注册的身份只保留在有时限的 Redis 中，不能作为 Bearer 登录。
+    ticket = secrets.token_hex(32)
+    key = "moki:registration:" + hash_auth_token(ticket)
+    record = {"verified": asdict(verified), "user_id": user.id if user else None}
+    await redis.set(key, json.dumps(record), ex=REGISTRATION_SECONDS)
+    scope = f"{verified.provider}:{verified.subject}"
+    draft_key = hashlib.sha256(scope.encode()).hexdigest()
+    if user is not None and user.profile is not None:
+        draft_key = f"legacy-{user.profile.business_id}"
+    return PendingRegistration(
+        registration_token=ticket,
+        expires_in_seconds=REGISTRATION_SECONDS,
+        draft_key=draft_key,
+        suggested_name=suggested_name,
+    )
+
+
+async def finish_registration(
+    db: AsyncSession, redis: Redis, ticket: str, profile: ConfirmedProfileRequest,
+) -> EmailSessionResponse:
+    key = "moki:registration:" + hash_auth_token(ticket)
+    raw = await redis.get(key)
+    if not raw:
+        raise RegistrationExpired
+    registration = json.loads(raw)
+    verified = VerifiedIdentity(**registration["verified"])
+    async with db.begin():
+        user, identity = await _find_account(db, verified)
+        # 其他设备可能已完成注册、切换绑定或删除账号，不可用旧草稿覆盖。
+        if (user.id if user else None) != registration["user_id"]:
+            raise RegistrationExpired
+        if user is None:
+            user = User(email=verified.email, profile=Profile())
             db.add(user)
-            await db.flush()
-
-            identity = AuthIdentity(
-                user_id=user.id,
-                provider="email",
-                provider_subject=email,
-                verified_at=now,
-                last_authenticated_at=now,
-            )
-            profile = Profile(user_id=user.id)
-            coin_account = UserCoinAccount(user_id=user.id)
-            db.add_all((identity, profile, coin_account))
-            await db.flush()
-            user.profile = profile
-        else:
-            user = identity.user
-            if user.status not in {"active", "restricted"}:
-                raise AccountUnavailableError
-            identity.last_authenticated_at = now
-            user.last_active_at = now
-            if user.email_verified_at is None:
-                user.email_verified_at = now
-            if user.profile is None:
-                profile = Profile(user_id=user.id)
-                db.add(profile)
-                await db.flush()
-                user.profile = profile
-
-        existing_session = await db.scalar(
-            select(AuthSession).where(AuthSession.user_id == user.id)
-        )
-        if existing_session is None:
-            db.add(AuthSession(user_id=user.id, token_hash=token_hash))
-        else:
-            existing_session.token_hash = token_hash
-
-    return token, user
-
-
-async def create_apple_session(
-    db: AsyncSession,
-    apple_subject: str,
-    email: str | None,
-    full_name: str | None,
-    encrypted_refresh_token: str,
-) -> tuple[str, User]:
-    now = datetime.now(UTC)
-    token = generate_auth_token()
-    token_hash = hash_auth_token(token)
-
-    async with db.begin():
-        identity = await db.scalar(
-            select(AuthIdentity)
-            .where(
-                AuthIdentity.provider == "apple",
-                AuthIdentity.provider_subject == apple_subject,
-            )
-            .options(selectinload(AuthIdentity.user).selectinload(User.profile))
-        )
-
-        if identity is None:
-            user = None
-            if email is not None:
-                user = await db.scalar(
-                    select(User)
-                    .where(User.email == email)
-                    .options(selectinload(User.profile))
-                )
-            if user is None:
-                user = User(
-                    email=email,
-                    email_verified_at=now if email is not None else None,
-                    last_active_at=now,
-                )
-                db.add(user)
-                await db.flush()
-            elif user.status not in {"active", "restricted"}:
-                raise AccountUnavailableError
-
-            identity = AuthIdentity(
-                user_id=user.id,
-                provider="apple",
-                provider_subject=apple_subject,
-                verified_at=now,
-                last_authenticated_at=now,
-            )
-            db.add(identity)
-        else:
-            user = identity.user
-            if user.status not in {"active", "restricted"}:
-                raise AccountUnavailableError
-            identity.last_authenticated_at = now
-
-        identity.apple_refresh_token = encrypted_refresh_token
-
-        user.last_active_at = now
-        if user.email is None and email is not None:
-            user.email = email
-            user.email_verified_at = now
-        if user.profile is None:
-            user.profile = Profile(user_id=user.id, name=full_name)
-            db.add(user.profile)
-        elif user.profile.name is None and full_name is not None:
-            user.profile.name = full_name
-            user.profile.updated_at = now
-
-        coin_account = await db.get(UserCoinAccount, user.id)
-        if coin_account is None:
-            db.add(UserCoinAccount(user_id=user.id))
-
-        existing_session = await db.scalar(
-            select(AuthSession).where(AuthSession.user_id == user.id)
-        )
-        if existing_session is None:
-            db.add(AuthSession(user_id=user.id, token_hash=token_hash))
-        else:
-            existing_session.token_hash = token_hash
-
-    return token, user
+        elif user.profile is None:
+            user.profile = Profile(user_id=user.id)
+        elif serialize_current_user(user).profile_completed:
+            raise RegistrationExpired
+        await db.flush()
+        await complete_profile_setup(db, user.profile, profile)
+        result = await _issue_session(db, user, identity, verified)
+        # 校验失败保留注册凭证。并发提交只有一个事务能消费它，其余回滚。
+        if not await redis.getdel(key):
+            raise RegistrationExpired
+    return result
 
 
 async def find_authenticated_session(
@@ -292,5 +325,8 @@ async def find_authenticated_session(
         .options(selectinload(AuthSession.user).selectinload(User.profile))
     )
     if auth_session is None:
+        return None
+    # 审核配置关闭后，审核会话在下次鉴权时失效，普通登录会话不受影响。
+    if token.startswith(REVIEW_TOKEN_PREFIX) and not _is_review_account(auth_session.user):
         return None
     return AuthenticatedSession(session=auth_session, user=auth_session.user)

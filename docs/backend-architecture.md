@@ -147,27 +147,13 @@ iOS App
 
 ### 身份与档案
 
-- App 必须登录后使用；首次成功登录即完成账号注册，不提供独立注册流程。
-- 支持邮箱验证码与 Sign in with Apple，不保存邮箱密码。
-- `users.id` 是数据库内部用户 ID，只在服务端和外键中使用。
-- `profiles.business_id` 是提供给 App 和 API 的唯一公开编号，从 `60000` 开始自增；权限判断始终使用认证用户对应的内部 `users.id`。
-- 邮箱统一转为小写后比较；Apple 私密转发邮箱按普通邮箱保存。
-- Apple 身份以客户端从 identity token 解出的 `sub` 作为稳定标识；Apple 返回的私密转发邮箱和首次授权姓名写入用户及共享主键资料。当前按产品要求在邮箱一致时合并既有账号，生产环境仍应增加 Apple 公钥验签后再允许该合并。
-- 用户输入邮箱并点击继续后，App 自动调用验证码发送接口；普通验证码以邮箱为键暂存在 Redis，并通过 TTL 自动过期，新验证码覆盖旧验证码。
-- 服务端通过环境变量配置万能验证码。万能验证码只在登录校验时比较，匹配后直接放行；它不在发送阶段生成、不写入 Redis 或数据库，也不要求存在普通验证码记录。
-- 普通验证码在有效期内允许重复校验，不引入 `challengeId`、消费状态或失败次数。发送与验证接口仍应按邮箱和 IP 做基础限流。
-- 验证码发送接口无论邮箱是否已注册都返回相同结果，避免泄露账号是否存在。
-- 验证成功后，创建或查找邮箱身份；若为首次登录，则在同一事务内创建用户、身份和空白资料，避免出现半成品账号。
-- 登录成功后返回一个普通字符串 token。token 不因时间自动过期，服务端只保存其哈希；同一用户再次登录时替换旧 token。
-- iOS 将 token 持久化到 `UserDefaults`，后续请求使用 `Authorization: Bearer <token>`。主动退出时先调用退出接口使服务端 token 失效，并清除本地 `UserDefaults`。
-
-- `POST /auth/email/code`：向规范化邮箱发送验证码，返回发送状态和重试时间。
-- `POST /auth/sessions/email`：提交邮箱与验证码；普通验证码从 Redis 校验，万能验证码直接放行；账号不存在时同时完成注册。
-- `POST /auth/sessions/apple`：接收 identity token、authorization code、Apple `sub`、邮箱和首次授权姓名；服务端用 authorization code 向 Apple 换取并加密保存 refresh token，身份不存在时原子创建账号与资料，同邮箱账号存在时绑定 Apple 身份。
-- `DELETE /auth/sessions/current`：删除当前用户的服务端 token；客户端无论请求结果如何都应清除本地 token。
-- `DELETE /me`：Apple 用户先通过 Apple revoke endpoint 撤销 refresh token，再删除服务端账号和关联数据。
-- `GET /me`、`PUT /me/profile`。
-- `GET /interests`、`GET /profile-preferences`。
+- 邮箱和 Apple 共用身份分流。已完成资料的用户直接登录，新用户确认社区规则后才创建账号。旧版未完成账号继续完善资料。
+- 内部关联使用 `users.id`，客户端只使用从 60000 开始的 `profiles.business_id`。社区规则版本及确认时间保存在共享主键资料表。
+- 邮箱统一小写。验证码经加密 SMTP 连接投递，在 Redis 中限时保存，具有重发冷却、错误次数限制和一次性消费机制。
+- Apple 审核测试账号可单独配置固定验证码。审核请求免发邮件，仍需有效的验证请求、已绑定邮箱、匹配的公开编号和完整的活跃账号。审核会话在后续鉴权时再次核对配置。
+- Apple 身份由服务端验证签名、授权码和 nonce 后确定。优先使用稳定的 Apple 标识，其次按已验证邮箱关联。
+- 注册凭证只能完成注册。会话令牌和草稿分开保存在设备钥匙串。同一用户再次登录时替换旧会话。
+- 具体接口与发布顺序见 [服务端登录注册说明](../server/README.md#登录注册与发布顺序)。
 
 ### 审核、申诉与安全事件
 

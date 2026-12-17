@@ -1,11 +1,11 @@
-from datetime import date
-
+from datetime import UTC, datetime
 from dataclasses import dataclass
 
 from sqlalchemy import and_, delete, func, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.gift import UserCoinAccount
+from app.schemas.profile import ConfirmedProfileRequest
 from app.models.identity import (
     DietaryPreference,
     FoodRestriction,
@@ -387,16 +387,15 @@ async def list_profile_preference_catalogs(
 async def complete_profile_setup(
     db: AsyncSession,
     profile: Profile,
-    name: str,
-    birth_date: date,
-    interest_codes: list[str],
-    meal_price_code: str,
-    dietary_code: str,
-    food_restriction_codes: list[str],
-    food_restriction_notes: str | None,
-    language_codes: list[str],
-    social_code: str,
+    payload: ConfirmedProfileRequest,
 ) -> None:
+    # 提交事务由调用方负责，避免资料校验失败后留下半个账号。
+    interest_codes = payload.interest_codes
+    meal_price_code = payload.meal_price_code
+    dietary_code = payload.dietary_code
+    social_code = payload.social_code
+    food_restriction_codes = payload.food_restriction_codes
+    language_codes = payload.language_codes
     interests = list(
         await db.scalars(
             select(Interest).where(
@@ -449,12 +448,14 @@ async def complete_profile_setup(
     ):
         raise InvalidPreferenceCodesError
 
-    profile.name = name
-    profile.birth_date = birth_date
+    profile.name = payload.name
+    profile.birth_date = payload.birth_date
+    profile.community_rules_version = payload.rules_version
+    profile.community_rules_accepted_at = datetime.now(UTC)
     profile.meal_price_preference_id = meal_price.id
     profile.dietary_preference_id = dietary.id
     profile.social_preference_id = social.id
-    profile.food_restriction_notes = food_restriction_notes
+    profile.food_restriction_notes = payload.food_restriction_notes
 
     await db.execute(
         delete(user_interests).where(user_interests.c.user_id == profile.user_id)
@@ -495,4 +496,4 @@ async def complete_profile_setup(
             for item in languages
         ],
     )
-    await db.commit()
+    await db.flush()

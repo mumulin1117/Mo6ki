@@ -13,13 +13,8 @@
 			</array>
 		</dict>
 	</array>
-	<key>MOKIAPIBaseURL</key>
-	<string>https://data.mo6kiburst.site/api/v1/</string>
-	<key>NSAppTransportSecurity</key>
-	<dict>
-		<key>NSAllowsLocalNetworking</key>
-		<true/>
-	</dict>
+	<key>MoKiAppleSignInEnabled</key>
+	<true/>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

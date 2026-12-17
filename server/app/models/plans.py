@@ -11,16 +11,18 @@ from sqlalchemy import (
     Identity,
     Index,
     Integer,
+    LargeBinary,
     Numeric,
     PrimaryKeyConstraint,
     Table,
     Text,
+    String,
     UniqueConstraint,
     func,
     text,
 )
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, column_property, mapped_column
 
 from app.db.base import Base
 
@@ -152,6 +154,10 @@ class Plan(Base):
     __table_args__ = (
         UniqueConstraint("public_id", name="plans_public_id_key"),
         CheckConstraint(
+            "cover_jpeg IS NULL OR (cover_image_url IS NULL AND octet_length(cover_jpeg) BETWEEN 4 AND 1572864)",
+            name="plans_uploaded_cover_check",
+        ),
+        CheckConstraint(
             "kind = lower(btrim(kind)) and "
             "kind ~ '^[a-z0-9][a-z0-9_-]{0,49}$'",
             name="plans_kind_format_check",
@@ -250,7 +256,11 @@ class Plan(Base):
     kind: Mapped[str] = mapped_column(Text, nullable=False)
     title: Mapped[str] = mapped_column(Text, nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
+    meeting_address: Mapped[str | None] = mapped_column(String(300))
     cover_image_url: Mapped[str | None] = mapped_column(Text)
+    # 列表只取封面是否存在，图片在卡片进入可见区域时单独读取。
+    cover_jpeg: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+    has_uploaded_cover: Mapped[bool] = column_property(cover_jpeg.is_not(None))
     starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     capacity: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -318,6 +328,8 @@ class PlanMembership(Base):
     )
     status: Mapped[str] = mapped_column(Text, nullable=False)
     message: Mapped[str | None] = mapped_column(Text)
+    feedback_topic: Mapped[str | None] = mapped_column(String(24))
+    feedback_text: Mapped[str | None] = mapped_column(String(1000))
     invited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
