@@ -4,17 +4,27 @@ MoKi 服务端使用 Python 3.12、FastAPI、SQLAlchemy Async、Alembic、Postgr
 
 ## iOS 包内 H5 接入和发布顺序
 
-1. Xcode 的 `Bundle H5` 构建阶段调用 `scripts/bundle_h5.py`，使用系统 Python 3 将 `MoKi-H5` 目录的样式、脚本和切图分别打包成 2x、3x 单页。添加资源或脚本时同步更新 `scripts/h5-inputs.xcfilelist`。脚本按首页引用顺序执行，内容安全策略只放行打包时计算过摘要的脚本。
+1. 维护时打开 [MoKi 工程](../iOS/MoKi.xcodeproj)，使用 MoKi 共享方案编译。与 iOS 目录同级的 `MuietCafeWorkCorner` 保存可编辑的 H5。构建前按首页引用顺序合成 2x、3x 页面并计算内容安全策略摘要，自动同步 [PNG 资源](../iOS/MoKi/MuietCafeWorkCorner.png) 和配套密钥。交付方式见 [iOS 工程交付](../IOS_HANDOFF.md)。
 2. WKWebView 直接载入包内首页，每个容器都有独立的入口路径。Debug 和 Release 均通过 `https://data.mo6kiburst.site` 访问正式 API，通过 `wss://data.mo6kiburst.site` 连接聊天服务。启动本机 API 不会切换 iOS 环境。使用 Xcode 运行 App 时，登录、发消息及其他写入均作用于正式环境。
 3. 聊天服务仍需要支持下文的浏览器子协议，反向代理需要转发 Upgrade 和 Sec-WebSocket-Protocol 及协议协商响应。旧版客户端继续通过请求头鉴权。不要在网址、日志或浏览器持久存储里写入令牌。
 
 聊天仍使用 `/api/v1/chats/ws`。H5 协商 `moki.auth.v1` 后须在 5 秒内发送首帧 `{"type":"auth","token":"<会话令牌>"}`。服务器校验成功后才将连接注册到该用户并返回 `{"type":"auth.ready"}`，失败时以 4401 关闭。后续消息和礼物帧沿用旧格式。旧客户端的请求头鉴权不需要首帧。
 
-新版好友资料和聊天需要先执行 `alembic upgrade head`，再启动同版本 API。本地开发入口会在独立数据库中自动升级。共同用餐次数只计算双方实际参与且已完成的饭局。默认隐藏明细，用户在设置中关闭隐藏后，好友可以查看与本人共同参加的最近 50 场饭局。邀请角标、改期和取消提醒由账号的应用内通知开关控制，不申请系统推送权限。关闭提醒不影响饭局数据同步。
+新版好友资料和聊天需要先执行 `alembic upgrade head`，再启动同版本 API。本地开发入口会在独立数据库中自动升级。共同用餐次数只计算双方实际参与且已完成的饭局。新用户的「隐藏共同饭局明细」默认关闭，已有用户保留原设置。关闭时，好友可以查看双方共同参加并完成的最近 50 场饭局。开启后，好友只能看到共同用餐次数。邀请角标、改期和取消提醒由账号的应用内通知开关控制，不申请系统推送权限。关闭提醒不影响饭局数据同步。
 
 创建饭局时可随原有请求提交 `coverJpegBase64`。H5 会将封面最长边缩至不超过 1440 像素，每张 JPEG 限制为 1.5 MiB。封面随饭局入库，公开放出的饭局、本人参加或受邀的饭局按权限通过 `GET /api/v1/plans/{plan_id}/cover` 读取。历史外链封面继续使用原地址。
 
 私聊通过 `POST /api/v1/chats/images` 发送最多 5 MiB 的 JPEG。文件随消息保存在数据库中，须预留数据库和备份空间。会话列表和消息记录不携带图片二进制内容。会话成员通过鉴权后的 `GET /api/v1/chats/images/{message_id}` 按需读取，不使用公共资源地址。已读回执通过 `peerReadSeq` 和 `conversation.read` 事件同步。
+
+聊天气泡使用 `GET /api/v1/chats/images/{message_id}?thumbnail=true`，点开大图时再请求原图。会话末条消息为图片时，列表返回 `lastImageId` 供进入聊天时并行加载。新旧图片共用按需缩放流程，正常预览的长边不超过 640 像素。原文件更小或无法缩放时沿用原图。服务端在内存中短暂复用缩略图，每次请求仍校验权限。客户端的图片缓存仅限当前登录账号，不持久化图片。
+
+发布此版本前安装 `pyproject.toml` 声明的 Pillow 依赖，再更新 API 和客户端。无需数据库迁移或批量处理历史图片。旧客户端不带缩略图参数时继续获取原图。
+
+## 拉黑与解除拉黑
+
+拉黑只写入黑名单并撤销双方待处理的好友申请，保留已建立的好友关系、会话、消息和已读序号。任一方向存在拉黑记录时，双方均不显示为好友，不能读取私聊记录和图片、发送消息、送礼、通话或发出新的饭局邀请。解除最后一条拉黑记录后，原关系和原会话重新可见。单独删除好友或在设备上左滑删除会话的操作仍然有效。
+
+本次变更无需迁移数据库。旧版拉黑时已删除的好友关系不会根据历史私聊自动重建。服务端通过 `friends.changed` 通知双方设备刷新，可选的 `unavailableConversationId` 用于及时移除已失效的会话缓存。先更新服务端，再安装新版客户端。
 
 ## 饭局管理、通话与安全
 
@@ -81,7 +91,7 @@ cd server
 
 ### App 语言
 
-iOS 从系统首选语言中匹配英语、西班牙语和简体中文，也支持为 App 单独指定语言。没有匹配项时使用英语。简体中文的桌面名称为「饭搭搭」。H5 请求中的 `Accept-Language` 使用 `en`、`es` 或 `zh-Hans`。验证码邮件、资料选项、城市、兴趣和邀请详情使用同一语言。中文协议与隐私政策打包在 App 内，更新官网条款时同步更新 `MoKi-H5/policies-zh.js`。
+iOS 从系统首选语言中匹配英语、西班牙语和简体中文，也支持为 App 单独指定语言。没有匹配项时使用英语。所有语言的桌面名称统一为「Mo6ki」。H5 请求中的 `Accept-Language` 使用 `en`、`es` 或 `zh-Hans`。验证码邮件、资料选项、城市、兴趣和邀请详情使用同一语言。三种语言的隐私政策与用户协议均打包在 App 内，更新官网条款时请同步更新 `MuietCafeWorkCorner/privacy.html` 和 `MuietCafeWorkCorner/terms.html`，并重新发布客户端。
 
 创建饭局时，只有空白的默认名称按创建者语言生成。已保存的标题、昵称、个人简介和聊天内容保留原文。会话列表通过 `lastMessageType` 标明末条消息的类型，客户端只对礼物类型转换礼物名称。
 
@@ -107,13 +117,19 @@ iOS 从系统首选语言中匹配英语、西班牙语和简体中文，也支�
 
 开启双码登录后，每次请求须由 SMTP 受理才会生效。固定码和邮件随机码共用有效期和五次错误上限，任意一个验证成功后，本次请求立即失效。固定码仍须匹配已验证的邮箱及账号编号。邮件随机码走普通邮箱登录流程。投递失败时保留上一次仍有效的请求。
 
-审核员先勾选协议，选择「Continue with email」或「Continuar con correo」，输入审核邮箱并点「Continue」或「Continuar」，在验证码页输入固定码。每次登录仍需从邮箱页面发起请求，无需收取邮件。请求沿用验证码有效期、重发冷却及五次错误限制。请求过期后重新发起即可，审核码不变。固定码无法创建账号、绑定其他身份或登录其他邮箱。
+审核员先勾选协议，选择「Continue with email」或「Continuar con correo」，输入审核邮箱并点「Continue」或「Continuar」，在验证码页输入固定码。每次登录仍需从邮箱页面发起请求，无需收取邮件。请求沿用验证码有效期、重发冷却及五次错误限制。请求过期后重新发起即可，审核码不变。审核登录仅适用于已配置的主账号，无法绑定其他身份或登录其他邮箱。新账号注册须单独开启下文的临时录屏配置。
 
 在 [App Store Connect 的审核信息](https://developer.apple.com/help/app-store-connect/reference/app-information/platform-version-information/) 中提供测试账号的登录凭据，可将以下说明放入 Notes。
 
 > Accept the agreement and select “Continue with email” (“Continuar con correo”). Enter the demo email and tap “Continue” (“Continuar”). Enter the six-digit code provided in the password field. No email access is required. If the code expires, tap “Resend code” (“Reenviar código”) and enter the same code.
 
 审核期间保持账号和配置有效。关闭时清空审核码并将审核编号设为 0，重启所有 API 实例。关闭期间审核会话不能通过后续鉴权。再次启用前可通过普通邮箱登录该测试账号来替换原会话。
+
+### 临时录屏注册
+
+默认关闭。仅当审核主账号有效时，才可在 `MOKI_APP_REVIEW_REGISTRATION_EMAILS` 中配置其 Gmail 子地址。仅允许同一用户名的 `+review1` 和 `+review2`，按完整邮箱用英文逗号分隔。必须同时设置带时区的 `MOKI_APP_REVIEW_REGISTRATION_UNTIL`，到达截止时间即失效。清空列表并重启服务也可提前关闭。
+
+未绑定的新子地址仍需先请求验证码，沿用冷却、过期、错误次数和单次消费限制。录屏时使用审核固定码进入注册流程，不投递邮件。验证和提交资料时再次核对授权、主账号和邮箱占用状态。已经注册的子地址只能使用邮件随机码登录。截止时间只影响新的验证和注册，不会删除已创建的账号或注销已有会话。
 
 ### Apple
 

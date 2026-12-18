@@ -5,7 +5,7 @@ import json
 import secrets
 
 from redis.asyncio import Redis
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import delete, exists, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -160,6 +160,7 @@ class VerifiedIdentity:
     email: str | None
     encrypted_refresh_token: str | None = None
     is_review: bool = False
+    registration_only: bool = False
 
 
 class RegistrationExpired(Exception):
@@ -183,6 +184,25 @@ def _is_review_account(user: User | None) -> bool:
         user.profile.business_id == settings.app_review_business_id
         and serialize_current_user(user).profile_completed
     )
+
+
+async def can_register_review_email(db: AsyncSession, email: str) -> bool:
+    if settings.registration_code_for(email) is None:
+        return False
+
+    # 审核主账号必须仍然有效。已经注册或绑定过的邮箱继续使用真实邮件登录。
+    reviewer = await db.scalar(
+        select(User)
+        .where(User.email == settings.app_review_email.strip().lower())
+        .options(selectinload(User.profile))
+    )
+    if not _is_review_account(reviewer):
+        return False
+    taken = await db.scalar(select(or_(
+        exists().where(User.email == email),
+        exists().where(AuthIdentity.provider == "email", AuthIdentity.provider_subject == email),
+    )))
+    return not taken
 
 
 async def _find_account(db: AsyncSession, verified: VerifiedIdentity) -> tuple[User | None, AuthIdentity | None]:
@@ -259,6 +279,12 @@ async def identify_account(
 ) -> EmailSessionResponse | PendingRegistration:
     async with db.begin():
         user, identity = await _find_account(db, verified)
+        if verified.registration_only:
+            # 发送请求之后账号可能已被注册，固定码不能换取已有账号的登录会话。
+            if user is not None or identity is not None or verified.provider != "email":
+                raise AccountUnavailableError
+            if not verified.email or not await can_register_review_email(db, verified.email):
+                raise AccountUnavailableError
         if verified.is_review:
             # 固定码只可登录预先准备好的审核账号，禁止建号、补资料或新增邮箱绑定。
             if verified.provider != "email" or identity is None or not _is_review_account(user):
@@ -297,6 +323,12 @@ async def finish_registration(
     verified = VerifiedIdentity(**registration["verified"])
     async with db.begin():
         user, identity = await _find_account(db, verified)
+        if verified.registration_only:
+            # 录制授权失效后，尚未完成的注册草稿也必须失效。
+            if user is not None or identity is not None or verified.provider != "email":
+                raise RegistrationExpired
+            if not verified.email or not await can_register_review_email(db, verified.email):
+                raise RegistrationExpired
         # 其他设备可能已完成注册、切换绑定或删除账号，不可用旧草稿覆盖。
         if (user.id if user else None) != registration["user_id"]:
             raise RegistrationExpired

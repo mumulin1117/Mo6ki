@@ -54,6 +54,7 @@ from app.services.profiles import (
     update_current_user_profile,
 )
 from app.services.plans import list_my_plans
+from app.services.relationships import blocked_between
 
 
 router = APIRouter()
@@ -187,7 +188,10 @@ async def update_dinner_privacy(
         select(case(
             (friendships.user_id == user_id, friendships.friend_user_id),
             else_=friendships.user_id,
-        )).where(or_(friendships.user_id == user_id, friendships.friend_user_id == user_id))
+        )).where(
+            or_(friendships.user_id == user_id, friendships.friend_user_id == user_id),
+            ~blocked_between(friendships.user_id, friendships.friend_user_id),
+        )
     )
     await manager.send_to_users(list(peers), {
         "type": "profile.changed", "businessId": profile.business_id,

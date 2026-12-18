@@ -14,7 +14,7 @@ import asyncpg
 ROOT = Path(__file__).resolve().parent
 SOCKET = Path.home() / ".local/share/mo6ki/local-server"
 PORTRAITS = ROOT / ".local/demo-portraits"
-COVERS = ROOT.parent / "MoKi-H5/assets/design"
+COVERS = ROOT.parent / "MuietCafeWorkCorner/assets/design"
 
 # 使用保留域名，不生成登录身份、会话、验证码或外发通知。
 PEOPLE = {

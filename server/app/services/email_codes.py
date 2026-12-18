@@ -78,8 +78,10 @@ def _key(email: str, review: bool) -> str:
 
 async def send_email_code(
     redis: Redis, email: str, *, locale: str = "en", deliver: Callable | None = None,
+    registration_only: bool = False,
 ) -> None:
     review_code = settings.review_code_for(email)
+    registration_code = settings.registration_code_for(email)
     review = review_code is not None
     key = _key(email, review)
     cooldown = key + ":cooldown"
@@ -91,10 +93,14 @@ async def send_email_code(
     # 固定码仅在服务端比对。双码模式下，邮件只发送与固定码不同的随机码。
     code = "review"
     try:
-        if not review or settings.app_review_send_email:
+        if registration_only and registration_code is not None:
+            # 标记只允许换取新账号的注册凭证，不存储固定码，也不发送邮件。
+            code = "registration"
+        elif not review or settings.app_review_send_email:
             code = generate_email_code()
-            if review_code is not None:
-                while constant_time_equal(code, review_code.get_secret_value()):
+            excluded_code = review_code or registration_code
+            if excluded_code is not None:
+                while constant_time_equal(code, excluded_code.get_secret_value()):
                     code = generate_email_code()
             await asyncio.to_thread(deliver or _deliver, email, code, locale=locale)
     except (EmailDeliveryError, OSError, ValueError, smtplib.SMTPException):
@@ -121,8 +127,10 @@ async def send_email_code(
 
 async def verify_email_code(redis: Redis, email: str, submitted_code: str) -> str:
     review_code = settings.review_code_for(email)
+    registration_code = settings.registration_code_for(email)
     key = _key(email, review_code is not None)
-    candidate = submitted_code
+    # 外部输入不能直接作为 Redis 中的用途标记。
+    candidate = submitted_code if submitted_code.isdigit() else "invalid"
     matched_review_code = False
     if review_code is not None:
         matched_review_code = constant_time_equal(submitted_code, review_code.get_secret_value())
@@ -130,6 +138,10 @@ async def verify_email_code(redis: Redis, email: str, submitted_code: str) -> st
             candidate = "review"
         elif not settings.app_review_send_email or not submitted_code.isdigit():
             candidate = "invalid"
+    elif registration_code is not None and constant_time_equal(
+        submitted_code, registration_code.get_secret_value()
+    ):
+        candidate = "registration"
 
     # 两种码共用一次请求、错误次数和过期时间，任一码成功都会原子消费整个请求。
     result = await redis.eval(
@@ -152,4 +164,6 @@ async def verify_email_code(redis: Redis, email: str, submitted_code: str) -> st
     # 只有固定码走受限审核会话，真实邮箱验证码保留普通登录语义。
     if matched_review_code and result == "verified":
         return "review_verified"
+    if candidate == "registration" and result == "verified":
+        return "registration_verified"
     return result

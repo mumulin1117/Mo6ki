@@ -20,6 +20,7 @@ from app.models.identity import (
 )
 from app.models.plans import Location, Plan, PlanMembership, Venue, location_translations
 from app.schemas.friend import FriendRequestNotice
+from app.services.relationships import blocked_between, lock_relationship
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,16 +83,7 @@ def _friendship_condition(current_user_id: int):
 
 
 def _block_condition(current_user_id: int):
-    return or_(
-        and_(
-            user_blocks.c.blocker_user_id == current_user_id,
-            user_blocks.c.blocked_user_id == Profile.user_id,
-        ),
-        and_(
-            user_blocks.c.blocker_user_id == Profile.user_id,
-            user_blocks.c.blocked_user_id == current_user_id,
-        ),
-    )
+    return blocked_between(current_user_id, Profile.user_id)
 
 
 async def tablemate_relationships(
@@ -107,7 +99,7 @@ async def tablemate_relationships(
         user_friend_requests.c.recipient_user_id == current_user_id,
     )
     relationship = case(
-        (exists().where(_block_condition(current_user_id)), "unavailable"),
+        (_block_condition(current_user_id), "unavailable"),
         (exists().where(_friendship_condition(current_user_id)), "friend"),
         (outgoing, "outgoing_request"),
         (incoming, "incoming_request"),
@@ -355,7 +347,7 @@ async def get_friend_profile(
             select(PlanMembership.plan_id, Profile.business_id, Profile.name, Profile.avatar_url)
             .join(Profile, Profile.user_id == PlanMembership.user_id)
             .where(PlanMembership.plan_id.in_(list(meals)), PlanMembership.status == "active",
-                   Profile.user_id != current_user_id, ~exists().where(_block_condition(current_user_id)))
+                   Profile.user_id != current_user_id, ~_block_condition(current_user_id))
             .order_by(PlanMembership.plan_id, PlanMembership.activated_at, Profile.user_id)
         )
         for plan_id, business_id, name, avatar_url in members:
@@ -411,7 +403,7 @@ async def list_friend_request_notices(
             or_(incoming, outgoing),
             Profile.name.is_not(None),
             User.status == "active",
-            ~exists().where(_block_condition(current_user_id)).correlate(Profile),
+            ~_block_condition(current_user_id),
             ~exists().where(_friendship_condition(current_user_id)).correlate(Profile),
         )
         .order_by(requests.created_at.desc(), Profile.business_id)
@@ -431,7 +423,7 @@ async def get_friends_overview(
             .join(user_friendships, _friendship_condition(current_user_id))
             .where(
                 Profile.name.is_not(None),
-                ~exists().where(_block_condition(current_user_id)).correlate(Profile),
+                ~_block_condition(current_user_id),
             )
             .order_by(Profile.name, Profile.user_id)
             .limit(50)
@@ -483,7 +475,7 @@ async def get_friends_overview(
                 Profile.user_id != current_user_id,
                 Profile.name.is_not(None),
                 or_(is_latest_plan_host, is_latest_plan_member),
-                ~exists().where(_block_condition(current_user_id)).correlate(Profile),
+                ~_block_condition(current_user_id),
             )
             .order_by(Profile.name, Profile.user_id)
             .limit(50)
@@ -499,7 +491,7 @@ async def get_friends_overview(
             )
             .where(
                 user_friend_requests.c.recipient_user_id == current_user_id,
-                ~exists().where(_block_condition(current_user_id)).correlate(Profile),
+                ~_block_condition(current_user_id),
             )
             .order_by(user_friend_requests.c.created_at.desc())
             .limit(20)
@@ -524,29 +516,11 @@ async def send_friend_request(
     if target_user_id is None or target_user_id == current_user_id:
         raise FriendActionError("PROFILE_NOT_FOUND")
 
-    block_exists = await db.scalar(
-        select(
-            exists().where(
-                or_(
-                    and_(
-                        user_blocks.c.blocker_user_id == current_user_id,
-                        user_blocks.c.blocked_user_id == target_user_id,
-                    ),
-                    and_(
-                        user_blocks.c.blocker_user_id == target_user_id,
-                        user_blocks.c.blocked_user_id == current_user_id,
-                    ),
-                )
-            )
-        )
-    )
-    if block_exists:
+    await lock_relationship(db, current_user_id, target_user_id)
+    if await db.scalar(select(blocked_between(current_user_id, target_user_id))):
         raise FriendActionError("PROFILE_NOT_AVAILABLE")
 
     lower_id, upper_id = sorted((current_user_id, target_user_id))
-    await db.scalar(
-        select(func.pg_advisory_xact_lock(func.hashtext(f"{lower_id}:{upper_id}")))
-    )
     friendship_exists = await db.scalar(
         select(
             exists().where(
@@ -597,6 +571,9 @@ async def accept_friend_request(
         select(Profile.user_id).where(Profile.business_id == requester_business_id)
     )
     if requester_user_id is None:
+        raise FriendActionError("REQUEST_NOT_FOUND")
+    await lock_relationship(db, current_user_id, requester_user_id)
+    if await db.scalar(select(blocked_between(current_user_id, requester_user_id))):
         raise FriendActionError("REQUEST_NOT_FOUND")
     request = await db.execute(
         select(
@@ -669,7 +646,7 @@ async def block_user(
     )
     if target_user_id is None or target_user_id == current_user_id:
         raise FriendActionError("PROFILE_NOT_FOUND")
-    lower_id, upper_id = sorted((current_user_id, target_user_id))
+    await lock_relationship(db, current_user_id, target_user_id)
     await db.execute(
         postgresql_insert(user_blocks)
         .values(
@@ -678,12 +655,7 @@ async def block_user(
         )
         .on_conflict_do_nothing()
     )
-    await db.execute(
-        delete(user_friendships).where(
-            user_friendships.c.user_id == lower_id,
-            user_friendships.c.friend_user_id == upper_id,
-        )
-    )
+    # 只撤销待处理的申请。已建立的好友关系和历史消息由黑名单临时遮蔽。
     await db.execute(
         delete(user_friend_requests).where(
             or_(
@@ -711,6 +683,7 @@ async def remove_friend(
     )
     if target_user_id is None:
         return
+    await lock_relationship(db, current_user_id, target_user_id)
     lower_id, upper_id = sorted((current_user_id, target_user_id))
     await db.execute(
         delete(user_friendships).where(
@@ -770,6 +743,7 @@ async def unblock_user(
     )
     if target_user_id is None:
         return
+    await lock_relationship(db, current_user_id, target_user_id)
     await db.execute(
         delete(user_blocks).where(
             user_blocks.c.blocker_user_id == current_user_id,

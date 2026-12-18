@@ -237,7 +237,7 @@ class Profile(Base):
     )
     food_restriction_notes: Mapped[str | None] = mapped_column(Text)
     dinner_notifications: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
-    private_dinner_history: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    private_dinner_history: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     community_rules_version: Mapped[str | None] = mapped_column(Text)
     community_rules_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(

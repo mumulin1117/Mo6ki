@@ -15,7 +15,6 @@ from app.models.identity import (
     Interest,
     Profile,
     SocialPreference,
-    user_blocks,
     user_friendships,
 )
 from app.models.plans import (
@@ -28,6 +27,7 @@ from app.models.plans import (
     location_translations,
 )
 from app.services.friends import tablemate_relationships
+from app.services.relationships import blocked_between, lock_relationship
 from app.schemas.plan import (
     CreatePlanResponse,
     DinnerFeedback,
@@ -82,33 +82,37 @@ async def create_plan_report(
     return created.id, created.status
 
 
+def _invitable_profiles(host_id: int):
+    friends = user_friendships.c
+    return (
+        select(Profile)
+        .join(user_friendships, or_(
+            and_(friends.user_id == host_id, friends.friend_user_id == Profile.user_id),
+            and_(friends.friend_user_id == host_id, friends.user_id == Profile.user_id),
+        ))
+        .where(~blocked_between(host_id, Profile.user_id))
+    )
+
+
+async def _lock_invitees(db: AsyncSession, host_id: int, business_ids: list[int]) -> None:
+    # 多人邀请按固定顺序加锁，再查询好友关系，避免与拉黑操作交错。
+    user_ids = await db.scalars(
+        select(Profile.user_id)
+        .where(Profile.business_id.in_(business_ids), Profile.user_id != host_id)
+        .order_by(Profile.user_id)
+    )
+    for user_id in user_ids:
+        await lock_relationship(db, host_id, user_id)
+
+
 async def list_plan_invitees(
     db: AsyncSession,
     current_user_id: int,
 ) -> list[PlanInviteeResponse]:
-    profiles = list(
-        (
-            await db.scalars(
-                select(Profile)
-                .join(
-                    user_friendships,
-                    or_(
-                        and_(
-                            user_friendships.c.user_id == current_user_id,
-                            user_friendships.c.friend_user_id == Profile.user_id,
-                        ),
-                        and_(
-                            user_friendships.c.friend_user_id == current_user_id,
-                            user_friendships.c.user_id == Profile.user_id,
-                        ),
-                    ),
-                )
-                .where(
-                    Profile.name.is_not(None),
-                )
-                .order_by(Profile.name, Profile.user_id)
-            )
-        ).all()
+    profiles = await db.scalars(
+        _invitable_profiles(current_user_id)
+        .where(Profile.name.is_not(None))
+        .order_by(Profile.name, Profile.user_id)
     )
     return [
         PlanInviteeResponse(
@@ -121,10 +125,7 @@ async def list_plan_invitees(
 
 
 def host_contact_blocked(user_id: int):
-    return exists().where(or_(
-        and_(user_blocks.c.blocker_user_id == Plan.host_id, user_blocks.c.blocked_user_id == user_id),
-        and_(user_blocks.c.blocker_user_id == user_id, user_blocks.c.blocked_user_id == Plan.host_id),
-    ))
+    return blocked_between(Plan.host_id, user_id)
 
 
 async def get_plan_cover(db: AsyncSession, plan_id: UUID, user_id: int) -> bytes | None:
@@ -164,27 +165,13 @@ async def create_plan(
     cover_jpeg: bytes | None = None,
     address: str | None = None,
 ) -> CreatePlanResponse:
-    invitee_profiles = list(
-        (
-            await db.scalars(
-                select(Profile)
-                .join(
-                    user_friendships,
-                    or_(
-                        and_(
-                            user_friendships.c.user_id == current_user_id,
-                            user_friendships.c.friend_user_id == Profile.user_id,
-                        ),
-                        and_(
-                            user_friendships.c.friend_user_id == current_user_id,
-                            user_friendships.c.user_id == Profile.user_id,
-                        ),
-                    ),
-                )
-                .where(Profile.business_id.in_(invited_business_ids))
-            )
-        ).all()
-    )
+    invitee_profiles = []
+    if invited_business_ids:
+        await _lock_invitees(db, current_user_id, invited_business_ids)
+        profiles = await db.scalars(
+            _invitable_profiles(current_user_id).where(Profile.business_id.in_(invited_business_ids))
+        )
+        invitee_profiles = profiles.all()
     if len(invitee_profiles) != len(invited_business_ids):
         raise PlanActionError("INVITEE_NOT_FRIEND")
     if len(invitee_profiles) + 1 > capacity:
@@ -364,11 +351,11 @@ async def invite_more(db: AsyncSession, host_id: int, public_id: UUID, business_
     now = datetime.now(UTC)
     if plan.status != "open" or plan.starts_at <= now:
         raise PlanActionError("PLAN_NOT_OPEN")
+    await _lock_invitees(db, host_id, business_ids)
     friends = await db.scalars(
-        select(Profile.user_id).join(user_friendships, or_(
-            and_(user_friendships.c.user_id == host_id, user_friendships.c.friend_user_id == Profile.user_id),
-            and_(user_friendships.c.friend_user_id == host_id, user_friendships.c.user_id == Profile.user_id),
-        )).where(Profile.business_id.in_(business_ids), Profile.name.is_not(None))
+        _invitable_profiles(host_id)
+        .with_only_columns(Profile.user_id)
+        .where(Profile.business_id.in_(business_ids), Profile.name.is_not(None))
     )
     recipients = set(friends)
     if len(recipients) != len(set(business_ids)):

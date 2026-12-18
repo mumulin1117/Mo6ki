@@ -1,0 +1,14 @@
+"bridge.invalid" = "请求无效。";
+"bridge.busy" = "另一项操作正在进行，请稍候。";
+"bridge.storage" = "无法访问设备的安全存储。";
+"purchase.pending" = "购买正在等待批准。";
+"purchase.receipt" = "无法获取 App Store 购买凭证，请重试。";
+"purchase.disabled" = "此设备不允许购买。";
+"purchase.unavailable" = "此金币包暂未在 App Store 上架。";
+"photos.permission" = "请在系统设置中允许访问相册。";
+"photos.unavailable" = "请先关闭当前窗口，再试一次。";
+"camera.permission" = "请在系统设置中允许使用相机。";
+"camera.unavailable" = "当前设备无法使用相机，请从相册选择图片。";
+"camera.failed" = "无法读取照片，请重新拍摄。";
+"photos.size" = "请选择小于 5 MB 的照片。";
+"web.retry" = "重新加载";

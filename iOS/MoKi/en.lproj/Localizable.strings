@@ -1,0 +1,14 @@
+"bridge.invalid" = "The request is invalid.";
+"bridge.busy" = "Another action is in progress.";
+"bridge.storage" = "Could not access secure storage.";
+"purchase.pending" = "This purchase is awaiting approval.";
+"purchase.receipt" = "The App Store receipt is unavailable. Try again.";
+"purchase.disabled" = "Purchases are unavailable on this device.";
+"purchase.unavailable" = "This coin pack is unavailable on the App Store.";
+"photos.permission" = "Allow access to your photos in Settings.";
+"photos.unavailable" = "Close the current window and try again.";
+"camera.permission" = "Allow camera access in Settings.";
+"camera.unavailable" = "The camera is unavailable. Choose a photo from your library.";
+"camera.failed" = "Couldn’t load the photo. Please take it again.";
+"photos.size" = "Choose an image smaller than 5 MB.";
+"web.retry" = "Try again";

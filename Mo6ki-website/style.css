@@ -16,4 +16,106 @@
 
 /* Keep download badges visible against the dark interests section. */
 .interest-copy .store-button{box-shadow:inset 0 0 0 2px #fff}
-.footer-inner a[href^="mailto:"]{overflow-wrap:anywhere}
+
+/* All seven current app screens share the supplied portrait proportions. */
+.phone img{aspect-ratio:1179 / 2556;object-fit:contain;background:#1b101e}
+.slide-banner{min-width:0;width:max-content;max-width:min(720px,calc(100vw - 60px))}
+@media(max-width:600px){.slide-banner{max-width:calc(100vw - 40px);font-size:22px}}
+
+/* Stack the outgoing and incoming screens inside the same fixed phone bezel. */
+.carousel { touch-action: pan-y pinch-zoom; }
+.showcase-phone { display: grid; grid-template-columns: minmax(0, 1fr); }
+.showcase-phone img { grid-area: 1 / 1; min-width: 0; user-select: none; -webkit-user-drag: none; }
+.showcase-phone .outgoing { pointer-events: none; }
+.slide-dots button { border-radius: 12px; }
+.slide-dots button[aria-pressed=true] { width: 26px; }
+.slide-banner { margin-bottom: 0; }
+.slide-content { padding-top: 72px; }
+@media (max-width: 600px) {
+  .slide-content { padding-top: 62px; }
+  .slide-banner { font-size: clamp(18px, 5.5vw, 22px); padding: 16px 18px; }
+}
+
+@keyframes rise-in {
+  from { opacity: 0; translate: 0 var(--lift, 22px); }
+  to { opacity: 1; translate: 0 0; }
+}
+@keyframes phone-in {
+  from { opacity: 0; translate: 36px 48px; rotate: 5deg; }
+  to { opacity: 1; translate: 0 0; rotate: 0deg; }
+}
+@keyframes phone-float {
+  0%, 100% { translate: 0 0; }
+  50% { translate: 0 var(--drift, -10px); }
+}
+@keyframes logo-pop {
+  from { opacity: 0; scale: .84; rotate: -9deg; }
+  to { opacity: 1; scale: 1; rotate: 0deg; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root { --ease-out: cubic-bezier(.2,.76,.25,1); }
+  .hero h1 span, .hero-copy > p, .hero-copy .store-buttons, .arrive {
+    animation: rise-in .6s var(--ease-out) var(--delay, 0s) backwards;
+  }
+  .hero h1 span:nth-child(2) { --delay: .08s; }
+  .hero h1 span:nth-child(3) { --delay: .16s; }
+  .hero-copy > p { --delay: .23s; }
+  .hero-copy .store-buttons { --delay: .3s; }
+  .hero-copy .availability-note { --delay: .36s; }
+  .hero-phones .phone {
+    animation: phone-in .85s var(--ease-out) var(--delay, .12s) backwards,
+               phone-float var(--period, 5.6s) ease-in-out calc(.85s + var(--delay, .12s)) infinite;
+  }
+  .hero-phone-two { --delay: .28s; --period: 6.7s; --drift: 12px; }
+  .intro > p, .interest-copy > p, .download-inner > h2, .section-lead,
+  .safety > div + div, .faq .questions { --delay: .06s; }
+  .arrive.store-buttons, .download-inner > p { --delay: .12s; }
+  .download-inner > img.arrive, .safety-symbol.arrive {
+    animation: logo-pop .55s cubic-bezier(.21,1.5,.45,1) backwards;
+  }
+  .slide-dots button { transition: width .3s var(--ease-out), background-color .25s; }
+  .store-button, .button, .carousel-arrow { transition: transform .22s var(--ease-out), scale .16s; }
+  .store-button:active, .button:active, .carousel-arrow:active { scale: .95; }
+  dialog[open] { --lift: 14px; animation: rise-in .26s var(--ease-out); }
+  details[open] p { --lift: -7px; animation: rise-in .28s var(--ease-out); }
+  summary::after { transition: rotate .22s var(--ease-out); }
+  details[open] summary::after { content: '+'; rotate: 45deg; }
+  @media (min-width: 851px) {
+    .benefits article:nth-child(3n+2) { --delay: .07s; }
+    .benefits article:nth-child(3n) { --delay: .14s; }
+  }
+  @media (min-width: 361px) and (max-width: 850px) {
+    .benefits article:nth-child(even) { --delay: .07s; }
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .benefit-emoji { width: fit-content; }
+    .benefit-emoji, .brand img {
+      transition: transform .32s cubic-bezier(.2,1.6,.4,1);
+    }
+    .benefits article:hover .benefit-emoji, .brand:hover img {
+      transform: translateY(-4px) rotate(-8deg) scale(1.08);
+    }
+    .store-button { position: relative; overflow: hidden; }
+    .store-button::before {
+      content: ''; position: absolute; inset: 0; pointer-events: none;
+      background: linear-gradient(110deg, transparent 32%, #fff3 50%, transparent 68%);
+      transform: translateX(-115%);
+    }
+    .store-button:hover::before { transform: translateX(115%); transition: transform .62s; }
+  }
+}
+
+.footer-inner > div { min-width: 0; }
+.footer-contact, .footer-email {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  line-height: 1.6;
+  font-size: 13px;
+}
+.footer-contact { margin-top: 18px; font-weight: 900; }
+.footer-email { overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .footer-inner > div:last-child { grid-column: 1 / -1; }
+}

@@ -14,6 +14,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.models.identity import Profile, user_friendships
+from app.services.relationships import blocked_between, lock_relationship
+
+
+async def _can_call(db: AsyncSession, caller: int, recipient: int) -> bool:
+    await lock_relationship(db, caller, recipient)
+    low, high = sorted((caller, recipient))
+    friend = await db.scalar(
+        select(user_friendships.c.user_id).where(
+            user_friendships.c.user_id == low,
+            user_friendships.c.friend_user_id == high,
+            ~blocked_between(caller, recipient),
+        )
+    )
+    return friend is not None
 
 
 def ice_servers(user_id: int) -> list[dict]:
@@ -79,18 +93,19 @@ class CallRouter:
             target = await db.scalar(select(Profile.user_id).where(Profile.business_id == business_id))
             allowed = False
             if target and target != sender:
-                low, high = sorted((sender, target))
-                allowed = await db.scalar(select(user_friendships.c.user_id).where(
-                    user_friendships.c.user_id == low, user_friendships.c.friend_user_id == high,
-                ))
-            await db.commit()
+                allowed = await _can_call(db, sender, target)
             destination = next(iter(connections.get(target, ())), None)
             if not allowed or not destination or not profile or sender in self.active or target in self.active:
+                await db.commit()
                 await socket.send_json({"type": "call.end", "callId": call_id, "reason": "unavailable"})
                 return
+            # 先登记呼叫再释放关系锁，确保随后发生的拉黑可以结束这次呼叫。
             call = VideoCall(call_id, sender, target, socket, destination)
             self.active[sender] = self.active[target] = call
             self.set_timeout(call, 45)
+            await db.commit()
+            if self.active.get(sender) is not call:
+                return
             try:
                 await destination.send_json({
                     "type": "call.invite", "callId": call_id,
@@ -112,6 +127,13 @@ class CallRouter:
             await self.end(call, "declined" if kind == "call.decline" else "ended")
             return
         if kind == "call.accept" and not caller and call.stage == "ringing":
+            allowed = await _can_call(db, call.caller, call.recipient)
+            await db.commit()
+            if self.active.get(sender) is not call:
+                return
+            if not allowed:
+                await self.end(call, "unavailable")
+                return
             call.stage = "accepted"
             self.set_timeout(call, 60)
             event["iceServers"] = ice_servers(call.caller)

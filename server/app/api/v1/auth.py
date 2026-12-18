@@ -26,6 +26,7 @@ from app.services.auth import (
     IdentityConflict,
     RegistrationExpired,
     VerifiedIdentity,
+    can_register_review_email,
     finish_registration,
     identify_account,
 )
@@ -84,13 +85,15 @@ async def request_email_code(
     request: Request,
     payload: EmailCodeRequest,
     redis: Cache,
+    db: Database,
     accept_language: Annotated[str | None, Header()] = None,
 ) -> EmailCodeResponse:
     try:
-        # 只有独立的本地启动入口提供收件箱，生产环境始终使用 SMTP。
+        registration_only = await can_register_review_email(db, payload.email)
         await send_email_code(
             redis, payload.email, locale=resolve_locale(accept_language),
             deliver=getattr(request.app.state, "local_delivery", None),
+            registration_only=registration_only,
         )
     except EmailCooldown as error:
         raise HTTPException(
@@ -112,10 +115,11 @@ async def request_email_code(
 @router.post("/verify/email", response_model=LoginResult, summary="验证邮箱并分流")
 async def login_with_email(payload: EmailSessionRequest, redis: Cache, db: Database) -> LoginResult:
     result = await verify_email_code(redis, payload.email, payload.code)
-    if result not in {"verified", "review_verified"}:
+    if result not in {"verified", "review_verified", "registration_verified"}:
         raise HTTPException(401, detail=result)
     identity = VerifiedIdentity(
         "email", payload.email, payload.email, is_review=result == "review_verified",
+        registration_only=result == "registration_verified",
     )
     return await _login(db, redis, identity)
 

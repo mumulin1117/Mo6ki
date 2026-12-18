@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from functools import lru_cache
 import re
 
@@ -26,6 +27,8 @@ class Settings(BaseSettings):
     app_review_business_id: int = 0
     app_review_code: SecretStr = SecretStr("")
     app_review_send_email: bool = False
+    app_review_registration_emails: str = ""
+    app_review_registration_until: datetime | None = None
     smtp_host: str | None = None
     smtp_port: int = 465
     smtp_starttls: bool = False
@@ -56,6 +59,23 @@ class Settings(BaseSettings):
         if not re.fullmatch(r"[0-9]{6}", self.app_review_code.get_secret_value()):
             return None
         return self.app_review_code
+
+    def registration_code_for(self, email: str) -> SecretStr | None:
+        # 演示注册只开放给审核邮箱本人的 Gmail 子地址，不能通过配置授权任意邮箱。
+        deadline = self.app_review_registration_until
+        if deadline is None or deadline.tzinfo is None or datetime.now(UTC) >= deadline:
+            return None
+        primary = self.app_review_email.strip().lower()
+        name, _, domain = primary.partition("@")
+        if not name or domain != "gmail.com" or "+" in name:
+            return None
+        address = email.strip().lower()
+        if address not in (f"{name}+review1@gmail.com", f"{name}+review2@gmail.com"):
+            return None
+        for allowed in self.app_review_registration_emails.split(","):
+            if address == allowed.strip().lower():
+                return self.review_code_for(primary)
+        return None
 
 
 @lru_cache

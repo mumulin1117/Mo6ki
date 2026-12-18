@@ -57,7 +57,7 @@ platform :ios do
     project_path = ENV["XCODE_PROJECT_PATH"].to_s.strip
     project_path = File.expand_path(project_path, project_root) unless project_path.empty?
     if project_path.empty?
-      project_paths = Dir[File.join(project_root, "*.xcodeproj")]
+      project_paths = Dir[File.join(project_root, "iOS", "*.xcodeproj")]
       project_path = project_paths.first if project_paths.one?
     end
     UI.user_error!("Set XCODE_PROJECT_PATH to the app's .xcodeproj") unless File.directory?(project_path)

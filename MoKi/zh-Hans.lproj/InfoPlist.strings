@@ -1,5 +1,0 @@
-"CFBundleDisplayName" = "饭搭搭";
-"CFBundleName" = "饭搭搭";
-"NSCameraUsageDescription" = "饭搭搭需要使用相机，以便你在聊天时拍照并发送给好友。";
-"NSMicrophoneUsageDescription" = "饭搭搭需要使用麦克风，以便好友在通话时听到你的声音。";
-"NSPhotoLibraryUsageDescription" = "饭搭搭需要访问相册，以便你选择照片设置头像、为饭局添加封面，或在聊天中发送图片。";

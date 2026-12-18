@@ -20,6 +20,7 @@ class ChatConversationResponse(ChatSchema):
     avatar_url: str | None
     last_message: str
     last_message_type: str
+    last_image_id: UUID | None = None
     last_message_seq: int
     peer_read_seq: int = 0
     unread_count: int

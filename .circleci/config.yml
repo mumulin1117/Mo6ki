@@ -15,7 +15,7 @@ jobs:
       FL_OUTPUT_DIR: build
       LC_ALL: en_US.UTF-8
       LANG: en_US.UTF-8
-      XCODE_PROJECT_PATH: MoKi.xcodeproj
+      XCODE_PROJECT_PATH: iOS/MoKi.xcodeproj
       APP_TARGET: MoKi
       APP_SCHEME: MoKi
       BUNDLE_ID: com.moki.dinner
@@ -78,4 +78,4 @@ workflows:
           filters:
             branches:
               only:
-                - release
+                - codex/moki-h5

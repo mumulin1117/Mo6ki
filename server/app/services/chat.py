@@ -2,14 +2,15 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import and_, exists, func, or_, select
+from sqlalchemy import and_, case, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.models.chat import ChatMessage, Conversation, ConversationMember
 from app.models.gift import Gift, GiftSend, UserCoinAccount
-from app.models.identity import Profile, user_blocks, user_friendships
+from app.models.identity import Profile, user_friendships
 from app.schemas.chat import SendGiftPayload, SendMessagePayload
+from app.services.relationships import blocked_between, lock_relationship
 
 
 @dataclass(frozen=True, slots=True)
@@ -20,6 +21,7 @@ class ConversationRecord:
     avatar_url: str | None
     last_message: str
     last_message_type: str
+    last_image_id: UUID | None
     last_message_seq: int
     peer_read_seq: int
     unread_count: int
@@ -73,6 +75,25 @@ def _is_friend(current_user_id: int, other_user_id_column):
     )
 
 
+def visible_conversation(current_user_id: int, conversation_id):
+    # 消息和图片在同一次查询中判断成员资格与双向黑名单，旧链接不能绕过权限。
+    member = aliased(ConversationMember)
+    peer = aliased(ConversationMember)
+    return (
+        select(1)
+        .select_from(member)
+        .join(peer, peer.conversation_id == member.conversation_id)
+        .where(
+            member.conversation_id == conversation_id,
+            member.user_id == current_user_id,
+            peer.user_id != current_user_id,
+            ~blocked_between(current_user_id, peer.user_id),
+        )
+        .correlate_except(member, peer)
+        .exists()
+    )
+
+
 async def list_conversations(
     db: AsyncSession,
     current_user_id: int,
@@ -100,6 +121,10 @@ async def list_conversations(
                 Profile.avatar_url,
                 last_message.body.label("last_message"),
                 last_message.type.label("last_message_type"),
+                case((
+                    and_(last_message.type == "image", last_message.deleted_at.is_(None)),
+                    last_message.id,
+                )).label("last_image_id"),
                 Conversation.last_message_seq,
                 other_member.last_read_seq.label("peer_read_seq"),
                 unread_count.label("unread_count"),
@@ -131,6 +156,7 @@ async def list_conversations(
             .where(
                 Conversation.kind == "direct",
                 Profile.name.is_not(None),
+                ~blocked_between(current_user_id, other_member.user_id),
             )
             .order_by(Conversation.updated_at.desc(), Conversation.id)
         )
@@ -143,6 +169,7 @@ async def list_conversations(
             avatar_url=row.avatar_url,
             last_message=row.last_message,
             last_message_type=row.last_message_type,
+            last_image_id=row.last_image_id,
             last_message_seq=row.last_message_seq,
             peer_read_seq=row.peer_read_seq,
             unread_count=max(0, row.unread_count),
@@ -159,6 +186,7 @@ async def mark_conversation_read(
     conversation_id: UUID,
     through: int | None = None,
 ) -> tuple[int, int | None]:
+    peer_id = await _locked_peer(db, current_user_id, conversation_id)
     member = await db.scalar(
         select(ConversationMember)
         .join(Conversation, Conversation.id == ConversationMember.conversation_id)
@@ -178,24 +206,33 @@ async def mark_conversation_read(
     if through is not None:
         sequence = min(sequence, through)
     member.last_read_seq = max(member.last_read_seq, sequence)
-    peer_id = await db.scalar(
-        select(ConversationMember.user_id).where(
-            ConversationMember.conversation_id == conversation_id,
-            ConversationMember.user_id != current_user_id,
-        )
-    )
     await db.commit()
     return member.last_read_seq, peer_id
 
 
 async def _check_recipient(db: AsyncSession, sender: int, recipient: int) -> None:
-    # 删除好友后历史会话仍在，屏蔽必须同时阻止旧会话和新会话发消息、扣款。
-    blocked = await db.scalar(select(exists().where(or_(
-        and_(user_blocks.c.blocker_user_id == sender, user_blocks.c.blocked_user_id == recipient),
-        and_(user_blocks.c.blocker_user_id == recipient, user_blocks.c.blocked_user_id == sender),
-    ))))
-    if blocked:
+    await lock_relationship(db, sender, recipient)
+    if await db.scalar(select(blocked_between(sender, recipient))):
         raise ChatActionError("RECIPIENT_NOT_FOUND")
+
+
+async def _locked_peer(db: AsyncSession, user_id: int, conversation_id: UUID) -> int:
+    # 旧会话的发送、重试和已读都先锁双方关系，再锁会话，保持加锁顺序一致。
+    peer = aliased(ConversationMember)
+    peer_id = await db.scalar(
+        select(peer.user_id)
+        .select_from(ConversationMember)
+        .join(peer, peer.conversation_id == ConversationMember.conversation_id)
+        .where(
+            ConversationMember.conversation_id == conversation_id,
+            ConversationMember.user_id == user_id,
+            peer.user_id != user_id,
+        )
+    )
+    if peer_id is None:
+        raise ChatActionError("CONVERSATION_NOT_FOUND")
+    await _check_recipient(db, user_id, peer_id)
+    return peer_id
 
 
 async def _resolve_direct_conversation(
@@ -205,6 +242,7 @@ async def _resolve_direct_conversation(
     recipient_business_id: int | None,
 ) -> tuple[Conversation, int]:
     if conversation_id is not None:
+        target_user_id = await _locked_peer(db, current_user_id, conversation_id)
         conversation = await db.scalar(
             select(Conversation)
             .join(
@@ -219,15 +257,6 @@ async def _resolve_direct_conversation(
         )
         if conversation is None:
             raise ChatActionError("CONVERSATION_NOT_FOUND")
-        target_user_id = await db.scalar(
-            select(ConversationMember.user_id).where(
-                ConversationMember.conversation_id == conversation.id,
-                ConversationMember.user_id != current_user_id,
-            )
-        )
-        if target_user_id is None:
-            raise ChatActionError("RECIPIENT_NOT_FOUND")
-        await _check_recipient(db, current_user_id, target_user_id)
         return conversation, target_user_id
 
     target_user_id = await db.scalar(
@@ -240,14 +269,6 @@ async def _resolve_direct_conversation(
     if target_user_id is None:
         raise ChatActionError("RECIPIENT_NOT_FOUND")
     await _check_recipient(db, current_user_id, target_user_id)
-    lower_user_id, upper_user_id = sorted((current_user_id, target_user_id))
-    await db.scalar(
-        select(
-            func.pg_advisory_xact_lock(
-                func.hashtext(f"direct-chat:{lower_user_id}:{upper_user_id}")
-            )
-        )
-    )
     first_member = aliased(ConversationMember)
     second_member = aliased(ConversationMember)
     conversation = await db.scalar(
@@ -297,17 +318,7 @@ async def list_messages(
     after_sequence: int | None,
     limit: int,
 ) -> list[MessageRecord]:
-    membership_exists = await db.scalar(
-        select(
-            exists().where(
-                ConversationMember.conversation_id == conversation_id,
-                ConversationMember.user_id == current_user_id,
-            )
-        )
-    )
-    if not membership_exists:
-        raise ChatActionError("CONVERSATION_NOT_FOUND")
-
+    visible = visible_conversation(current_user_id, conversation_id)
     query = (
         select(ChatMessage, Profile, GiftSend, Gift)
         .join(Profile, Profile.user_id == ChatMessage.sender_id)
@@ -316,6 +327,7 @@ async def list_messages(
         .where(
             ChatMessage.conversation_id == conversation_id,
             ChatMessage.deleted_at.is_(None),
+            visible,
         )
     )
     if before_sequence is not None:
@@ -323,6 +335,8 @@ async def list_messages(
     if after_sequence is not None:
         query = query.where(ChatMessage.seq > after_sequence)
     rows = (await db.execute(query.order_by(ChatMessage.seq.desc()).limit(limit))).all()
+    if not rows and not await db.scalar(select(visible)):
+        raise ChatActionError("CONVERSATION_NOT_FOUND")
     return [
         _message_record(message, profile, gift_send, gift)
         for message, profile, gift_send, gift in reversed(rows)
@@ -347,22 +361,14 @@ async def send_message(
         )
     )
     if existing_message is not None:
+        peer_id = await _locked_peer(db, current_user_id, existing_message.conversation_id)
         if (image is not None) != (existing_message.type == "image"):
             raise ChatActionError("INVALID_MESSAGE_BODY")
         profile = await db.get(Profile, existing_message.sender_id)
         if profile is None or profile.name is None:
             raise ChatActionError("PROFILE_NOT_FOUND")
-        member_ids = list(
-            (
-                await db.scalars(
-                    select(ConversationMember.user_id).where(
-                        ConversationMember.conversation_id
-                        == existing_message.conversation_id
-                    )
-                )
-            ).all()
-        )
-        return _message_record(existing_message, profile), member_ids
+        await db.commit()
+        return _message_record(existing_message, profile), [current_user_id, peer_id]
 
     conversation, recipient_id = await _resolve_direct_conversation(
         db,
@@ -420,19 +426,12 @@ async def send_gift(
     ).one_or_none()
     if existing_row is not None:
         message, gift_send, gift = existing_row
+        peer_id = await _locked_peer(db, current_user_id, message.conversation_id)
         profile = await db.get(Profile, current_user_id)
         if profile is None or profile.name is None:
             raise ChatActionError("PROFILE_NOT_FOUND")
-        member_ids = list(
-            (
-                await db.scalars(
-                    select(ConversationMember.user_id).where(
-                        ConversationMember.conversation_id == message.conversation_id
-                    )
-                )
-            ).all()
-        )
-        return _message_record(message, profile, gift_send, gift), member_ids
+        await db.commit()
+        return _message_record(message, profile, gift_send, gift), [current_user_id, peer_id]
 
     gift = await db.scalar(
         select(Gift).where(Gift.id == payload.gift_id, Gift.is_active.is_(True))

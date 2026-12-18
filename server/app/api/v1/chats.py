@@ -10,7 +10,7 @@ from fastapi import (
     WebSocket, WebSocketDisconnect, status,
 )
 from sqlalchemy import select
-from app.models.chat import ChatMessage, ConversationMember
+from app.models.chat import ChatMessage
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.websockets import WebSocketState
@@ -29,6 +29,7 @@ from app.schemas.chat import (
 )
 from app.services.auth import AuthenticatedSession, find_authenticated_session
 from app.services.calls import calls
+from app.services.chat_photos import cached_preview, make_preview
 from app.services.chat import (
     ChatActionError,
     MessageRecord,
@@ -37,6 +38,7 @@ from app.services.chat import (
     mark_conversation_read,
     send_gift,
     send_message,
+    visible_conversation,
 )
 
 
@@ -212,19 +214,27 @@ async def get_photo(
     message_id: UUID,
     authenticated: Annotated[AuthenticatedSession, Depends(get_authenticated_session)],
     db: Annotated[AsyncSession, Depends(get_db)],
+    thumbnail: bool = False,
 ) -> Response:
+    preview = cached_preview(message_id) if thumbnail else None
+    # 缓存命中仍校验会话成员、删除状态和双向黑名单，只省去读取原图的开销。
+    column = ChatMessage.id if preview is not None else ChatMessage.image_jpeg
     data = await db.scalar(
-        select(ChatMessage.image_jpeg)
-        .join(ConversationMember, ConversationMember.conversation_id == ChatMessage.conversation_id)
+        select(column)
         .where(
             ChatMessage.id == message_id,
             ChatMessage.type == "image",
             ChatMessage.deleted_at.is_(None),
-            ConversationMember.user_id == authenticated.user.id,
+            visible_conversation(authenticated.user.id, ChatMessage.conversation_id),
         )
     )
     if data is None:
         raise HTTPException(404, detail="IMAGE_NOT_FOUND")
+    if preview is not None:
+        data = preview
+    elif thumbnail:
+        await db.commit()
+        data = await make_preview(message_id, data)
     return Response(data, media_type="image/jpeg", headers={
         "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
     })

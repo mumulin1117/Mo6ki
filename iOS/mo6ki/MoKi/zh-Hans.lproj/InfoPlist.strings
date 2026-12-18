@@ -1,0 +1,5 @@
+"CFBundleDisplayName" = "Mo6ki";
+"CFBundleName" = "Mo6ki";
+"NSCameraUsageDescription" = "Mo6ki 需要使用相机，以便你在聊天时拍照并发送给好友。";
+"NSMicrophoneUsageDescription" = "Mo6ki 需要使用麦克风，以便好友在通话时听到你的声音。";
+"NSPhotoLibraryUsageDescription" = "Mo6ki 需要访问相册，以便你选择照片设置头像、为饭局添加封面，或在聊天中发送图片。";

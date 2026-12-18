@@ -3,8 +3,10 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.api.dependencies import get_authenticated_session
+from app.models.chat import ConversationMember
 from app.models.identity import Profile, user_blocks
 from app.services.calls import calls
 from app.api.v1.chats import manager
@@ -21,6 +23,7 @@ from app.schemas.friend import (
     UserReportRequest,
 )
 from app.services.auth import AuthenticatedSession
+from app.services.relationships import blocked_between
 from app.services.friends import (
     FriendActionError,
     FriendPersonRecord,
@@ -270,7 +273,7 @@ async def post_user_block(
 ) -> Response:
     try:
         await block_user(db, authenticated.user.id, business_id)
-        await publish_friend_change(db, business_id, end_call_for=authenticated.user.id)
+        await publish_block_change(db, authenticated.user.id, business_id)
     except FriendActionError as error:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=error.code) from None
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -287,8 +290,29 @@ async def delete_user_block(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> Response:
     await unblock_user(db, authenticated.user.id, business_id)
-    await publish_friend_change(db, business_id)
+    await publish_block_change(db, authenticated.user.id, business_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+async def publish_block_change(db: AsyncSession, actor: int, business_id: int) -> None:
+    target = await db.scalar(select(Profile.user_id).where(Profile.business_id == business_id))
+    if target is None or target == actor:
+        return
+    event = {"type": "friends.changed"}
+    if await db.scalar(select(blocked_between(actor, target))):
+        call = calls.active.get(actor)
+        if call and target in (call.caller, call.recipient):
+            await calls.end(call, "ended")
+        # 仅通知双方已有会话不可用，不对外暴露谁执行了哪项操作。
+        peer = aliased(ConversationMember)
+        conversation_id = await db.scalar(
+            select(ConversationMember.conversation_id)
+            .join(peer, peer.conversation_id == ConversationMember.conversation_id)
+            .where(ConversationMember.user_id == actor, peer.user_id == target)
+        )
+        if conversation_id is not None:
+            event["unavailableConversationId"] = str(conversation_id)
+    await manager.send_to_users([actor, target], event)
 
 
 async def publish_friend_change(
