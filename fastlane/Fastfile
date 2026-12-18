@@ -9,15 +9,14 @@ asc_key_content = ENV["ASC_KEY_CONTENT"]
 asc_key_path = ENV["ASC_KEY_PATH"].to_s.strip
 asc_key_path = "AuthKey_#{asc_key_id}.p8" if asc_key_path.empty?
 
-bundle_id = ENV.fetch("BUNDLE_ID", "com.moki.dinner").to_s.strip
-apple_team_id = ENV.fetch("APPLE_TEAM_ID", "CR9QKFJ3L9").to_s.strip
+bundle_id = ENV["BUNDLE_ID"].to_s.strip
 export_method = ENV["EXPORT_METHOD"].to_s.strip
 match_type = {
   "ad-hoc" => "adhoc",
   "app-store" => "appstore"
 }[export_method]
 
-app_name = ENV.fetch("APP_NAME", "Mo6ki").to_s.strip
+app_name = ENV["APP_NAME"].to_s.strip
 pgy_api_key = ENV["pgy_api_key"].to_s.strip
 project_root = File.expand_path("..", __dir__)
 
@@ -37,18 +36,15 @@ platform :ios do
       git_branch: username,
       type: match_type,
       app_identifier: [bundle_id],
-      team_id: apple_team_id,
       force_for_new_devices: match_type == "adhoc",
       readonly: false
     )
 
-    matched_team_id = ENV["sigh_#{bundle_id}_#{match_type}_team-id"].to_s.strip
+    team_id = ENV["sigh_#{bundle_id}_#{match_type}_team-id"].to_s.strip
     profile_name = ENV["sigh_#{bundle_id}_#{match_type}_profile-name"].to_s.strip
     profiles = lane_context[SharedValues::MATCH_PROVISIONING_PROFILE_MAPPING]
 
-    if !matched_team_id.empty? && matched_team_id != apple_team_id
-      UI.user_error!("match returned team #{matched_team_id}, expected #{apple_team_id}")
-    end
+    UI.user_error!("match did not provide a development team ID") if team_id.empty?
     UI.user_error!("match did not provide a provisioning profile name") if profile_name.empty?
     unless profiles.is_a?(Hash) && profiles[bundle_id].to_s == profile_name
       UI.user_error!("match did not provide the expected provisioning profile mapping for #{bundle_id}")
@@ -57,27 +53,81 @@ platform :ios do
     project_path = ENV["XCODE_PROJECT_PATH"].to_s.strip
     project_path = File.expand_path(project_path, project_root) unless project_path.empty?
     if project_path.empty?
-      project_paths = Dir[File.join(project_root, "iOS", "*.xcodeproj")]
-      project_path = project_paths.first if project_paths.one?
-    end
-    UI.user_error!("Set XCODE_PROJECT_PATH to the app's .xcodeproj") unless File.directory?(project_path)
+      ignored_path_segments = ["/Pods/", "/Carthage/", "/vendor/", "/build/", "/DerivedData/", "/.build/"]
+      project_paths = Dir[File.join(project_root, "**", "*.xcodeproj")].select do |path|
+        File.directory?(path) && ignored_path_segments.none? { |segment| path.include?(segment) }
+      end.sort
+      app_project_paths = project_paths.select do |candidate|
+        begin
+          Xcodeproj::Project.open(candidate).targets.any? do |target|
+            target.product_type == "com.apple.product-type.application"
+          end
+        rescue StandardError => error
+          UI.verbose "Skipping unreadable Xcode project #{candidate}: #{error.message}"
+          false
+        end
+      end
 
-    application_targets = Xcodeproj::Project.open(project_path).targets.select do |target|
+      if app_project_paths.one?
+        project_path = app_project_paths.first
+      elsif app_project_paths.empty?
+        UI.user_error!("No Xcode project containing an application target was found under #{project_root}")
+      else
+        relative_paths = app_project_paths.map { |path| path.delete_prefix("#{project_root}/") }
+        UI.user_error!("Multiple application projects found: #{relative_paths.join(', ')}. Set XCODE_PROJECT_PATH.")
+      end
+    end
+    unless File.directory?(project_path)
+      UI.user_error!("Set XCODE_PROJECT_PATH to the app's .xcodeproj (repository root: #{project_root})")
+    end
+
+    project = Xcodeproj::Project.open(project_path)
+    application_targets = project.targets.select do |target|
       target.product_type == "com.apple.product-type.application"
     end
     app_target = ENV["APP_TARGET"].to_s.strip
     app_target = application_targets.first.name if app_target.empty? && application_targets.one?
     application_target_names = application_targets.map(&:name)
-    UI.user_error!("Set APP_TARGET to the application target") unless application_target_names.include?(app_target)
+    unless application_target_names.include?(app_target)
+      UI.user_error!("Set APP_TARGET to one of: #{application_target_names.join(', ')}")
+    end
+
+    workspace_path = ENV["XCODE_WORKSPACE_PATH"].to_s.strip
+    workspace_path = File.expand_path(workspace_path, project_root) unless workspace_path.empty?
+    if workspace_path.empty?
+      workspace_paths = Dir[File.join(File.dirname(project_path), "*.xcworkspace")].select do |path|
+        File.directory?(path)
+      end.sort
+      workspace_path = workspace_paths.first if workspace_paths.one?
+      if workspace_paths.length > 1
+        relative_paths = workspace_paths.map { |path| path.delete_prefix("#{project_root}/") }
+        UI.user_error!("Multiple Xcode workspaces found: #{relative_paths.join(', ')}. Set XCODE_WORKSPACE_PATH.")
+      end
+    elsif !File.directory?(workspace_path)
+      UI.user_error!("XCODE_WORKSPACE_PATH does not point to an .xcworkspace: #{workspace_path}")
+    end
+
+    scheme = ENV["XCODE_SCHEME"].to_s.strip
+    scheme_containers = [project_path]
+    scheme_containers << workspace_path unless workspace_path.empty?
+    shared_scheme_names = scheme_containers.flat_map do |container|
+      Dir[File.join(container, "xcshareddata", "xcschemes", "*.xcscheme")]
+    end.map { |path| File.basename(path, ".xcscheme") }.uniq.sort
+    scheme = app_target if scheme.empty? && shared_scheme_names.include?(app_target)
+    scheme = shared_scheme_names.first if scheme.empty? && shared_scheme_names.one?
+    unless shared_scheme_names.include?(scheme)
+      UI.user_error!("Set XCODE_SCHEME to one of the shared schemes: #{shared_scheme_names.join(', ')}")
+    end
 
     UI.important "Signing project = #{project_path}"
     UI.important "Signing target = #{app_target}"
-    app_scheme = ENV.fetch("APP_SCHEME", "MoKi").to_s.strip
+    UI.important "Build scheme = #{scheme}"
+    UI.important "Build workspace = #{workspace_path}" unless workspace_path.empty?
 
     update_code_signing_settings(
       path: project_path,
       use_automatic_signing: false,
-      team_id: apple_team_id,
+      team_id: team_id,
       targets: [app_target],
       build_configurations: ["Release"],
       code_sign_identity: "Apple Distribution",
@@ -85,17 +135,19 @@ platform :ios do
       bundle_identifier: bundle_id
     )
 
+    build_container = workspace_path.empty? ? { project: project_path } : { workspace: workspace_path }
     gym(
-      project: project_path,
-      scheme: app_scheme,
+      **build_container,
+      scheme: scheme,
+      configuration: "Release",
       export_method: export_method,
       export_options: {
         signingStyle: "manual",
-        teamID: apple_team_id,
+        teamID: team_id,
         provisioningProfiles: profiles
       },
-      output_directory: "./build",
-      buildlog_path: "./build",
+      output_directory: File.join(project_root, "build"),
+      buildlog_path: File.join(project_root, "build"),
       clean: true,
       silent: true
     )
@@ -183,8 +235,7 @@ platform :ios do
   private_lane :validate_release_configuration do
     required_values = {
       "FASTLANE_USER" => username,
-      "BUNDLE_ID" => bundle_id,
-      "APPLE_TEAM_ID" => apple_team_id
+      "BUNDLE_ID" => bundle_id
     }
     missing_names = required_values.select { |_, value| value.empty? }.keys
     UI.user_error!("Missing required environment variables: #{missing_names.join(", ")}") unless missing_names.empty?
