@@ -1,3 +1,4 @@
+# .circleci/config.yml
 version: 2.1
 
 orbs:
@@ -11,23 +12,22 @@ jobs:
     resource_class: m4pro.medium
 
     environment:
+      # Bundler 安装路径，方便缓存
       BUNDLE_PATH: vendor/bundle
       FL_OUTPUT_DIR: build
       LC_ALL: en_US.UTF-8
       LANG: en_US.UTF-8
-      XCODE_PROJECT_PATH: iOS/MoKi.xcodeproj
-      APP_TARGET: MoKi
-      APP_SCHEME: MoKi
-      BUNDLE_ID: com.moki.dinner
-      APPLE_TEAM_ID: CR9QKFJ3L9
-      ASC_KEY_ID: 28YMF92WYU
-      ASC_ISSUER_ID: aa513ca5-b7db-4bc9-a1a1-e46b52338293
-      FASTLANE_USER: zhaotianlin19701021@icloud.com
 
-      # Configure these secrets in CircleCI Project Settings or a Context:
-      # FASTLANE_USER, EXPORT_METHOD, ASC_KEY_CONTENT, MATCH_PASSWORD
-      # and pgy_api_key (ad-hoc only).
-      # The project also needs an SSH key that can read/write the match repo.
+      # Fastfile 会自动识别唯一的 App 工程、Target、共享 Scheme 和同级 Workspace。
+      # 只有仓库包含多个候选项时，才在 CircleCI 环境变量中设置：
+      # XCODE_PROJECT_PATH、XCODE_WORKSPACE_PATH、APP_TARGET、XCODE_SCHEME
+
+      # 以下敏感变量不要写在 config.yml 中。
+      # 请在 CircleCI -> Project Settings -> Environment Variables 中配置：
+      # ASC_KEY_ID
+      # ASC_ISSUER_ID
+      # ASC_KEY_CONTENT
+      # MATCH_PASSWORD（如果 Fastfile 使用 match）
 
     steps:
       - checkout
@@ -38,6 +38,8 @@ jobs:
             mkdir -p "$FL_OUTPUT_DIR"
             xcodebuild -version
 
+      # CircleCI 的 Xcode 镜像已经预装多个 Ruby 版本，直接切换即可，
+      # 不再通过 Homebrew 安装 rbenv / ruby-build 并重新编译 Ruby。
       - macos/switch-ruby:
           version: "3.3"
 
@@ -53,10 +55,20 @@ jobs:
             - v2-bundle-
 
       - run:
-          name: Install Bundler and gems
+          name: Install Bundler & Gems
           command: |
-            BUNDLER_VERSION=$(awk '/BUNDLED WITH/{getline; gsub(/^[ \t]+/, ""); print; exit}' Gemfile.lock)
-            gem install bundler -v "$BUNDLER_VERSION" --no-document
+            if [ -f Gemfile.lock ]; then
+              BUNDLER_VERSION=$(awk '/BUNDLED WITH/{getline; gsub(/^[ \t]+/, ""); print; exit}' Gemfile.lock)
+            fi
+
+            if [ -n "$BUNDLER_VERSION" ]; then
+              echo "Using Bundler $BUNDLER_VERSION"
+              gem install bundler -v "$BUNDLER_VERSION" --no-document
+            else
+              echo "Gemfile.lock does not specify Bundler version, installing Bundler"
+              gem install bundler --no-document
+            fi
+
             bundle check || bundle install
 
       - save_cache:
@@ -65,8 +77,9 @@ jobs:
           key: v2-bundle-{{ checksum "Gemfile.lock" }}
 
       - run:
-          name: Build and upload
-          command: bundle exec fastlane ios release
+          name: Run Fastlane
+          command: |
+            bundle exec fastlane ios release
 
       - store_artifacts:
           path: build
