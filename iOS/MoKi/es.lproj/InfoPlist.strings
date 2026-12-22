@@ -1,5 +1,5 @@
-"CFBundleDisplayName" = "Mo6ki";
-"CFBundleName" = "Mo6ki";
-"NSCameraUsageDescription" = "Mo6ki usa la cámara para que puedas tomar fotos y enviarlas por el chat.";
-"NSMicrophoneUsageDescription" = "Mo6ki usa el micrófono para que tus amigos puedan oírte durante las llamadas.";
-"NSPhotoLibraryUsageDescription" = "Mo6ki te permite elegir fotos de tu galería para tu perfil, para la portada de una cena o para enviarlas por el chat.";
+"CFBundleDisplayName" = "Mivya";
+"CFBundleName" = "Mivya";
+"NSCameraUsageDescription" = "Mivya usa la cámara para que puedas tomar fotos y enviarlas por el chat.";
+"NSMicrophoneUsageDescription" = "Mivya usa el micrófono para que tus amigos puedan oírte durante las llamadas.";
+"NSPhotoLibraryUsageDescription" = "Mivya te permite elegir fotos de tu galería para tu perfil, para la portada de una cena o para enviarlas por el chat.";

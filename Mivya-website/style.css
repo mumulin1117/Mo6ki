@@ -27,6 +27,7 @@
 .showcase-phone { display: grid; grid-template-columns: minmax(0, 1fr); }
 .showcase-phone img { grid-area: 1 / 1; min-width: 0; user-select: none; -webkit-user-drag: none; }
 .showcase-phone .outgoing { pointer-events: none; }
+
 .slide-dots button { border-radius: 12px; }
 .slide-dots button[aria-pressed=true] { width: 26px; }
 .slide-banner { margin-bottom: 0; }

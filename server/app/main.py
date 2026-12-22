@@ -23,7 +23,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(
     title=settings.app_name,
-    description="MoKi 服务端接口文档。",
+    description="Mivya 服务端接口文档。",
     version=settings.app_version,
     openapi_tags=[
         {"name": "健康检查", "description": "检查 API 进程及其依赖服务是否可用。"},

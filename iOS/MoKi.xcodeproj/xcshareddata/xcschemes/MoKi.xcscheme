@@ -14,7 +14,7 @@
                   <BuildableReference
                      BuildableIdentifier = "primary"
                      BlueprintIdentifier = "126EF1E3308B0F4500AA5ACF"
-                     BuildableName = "MoKi.app"
+                     BuildableName = "Mivya.app"
                      BlueprintName = "MoKi"
                      ReferencedContainer = "container:MoKi.xcodeproj">
                   </BuildableReference>
@@ -32,7 +32,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "126EF1E3308B0F4500AA5ACF"
-               BuildableName = "MoKi.app"
+               BuildableName = "Mivya.app"
                BlueprintName = "MoKi"
                ReferencedContainer = "container:MoKi.xcodeproj">
             </BuildableReference>
@@ -62,7 +62,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "126EF1E3308B0F4500AA5ACF"
-            BuildableName = "MoKi.app"
+            BuildableName = "Mivya.app"
             BlueprintName = "MoKi"
             ReferencedContainer = "container:MoKi.xcodeproj">
          </BuildableReference>
@@ -79,7 +79,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "126EF1E3308B0F4500AA5ACF"
-            BuildableName = "MoKi.app"
+            BuildableName = "Mivya.app"
             BlueprintName = "MoKi"
             ReferencedContainer = "container:MoKi.xcodeproj">
          </BuildableReference>

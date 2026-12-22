@@ -87,7 +87,7 @@ function dinnerSchedule(plan, includeYear = false) {
 function discover() {
     const p = page('')
     p.bar.classList.add('discoverBar')
-    p.left.append(label('Mo6ki', 'brand'))
+    p.left.append(label('Mivya', 'brand'))
     p.body.classList.add('discover')
     const myPlans = button(words.myDinners, myDinners, 'row myPlans', 'dinner-my-calendar')
     const invitations = label('', 'badge')

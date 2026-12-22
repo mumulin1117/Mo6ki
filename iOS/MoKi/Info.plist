@@ -9,6 +9,7 @@
 			<string>Editor</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
+				<string>Mivya</string>
 				<string>Mo6ki</string>
 			</array>
 		</dict>

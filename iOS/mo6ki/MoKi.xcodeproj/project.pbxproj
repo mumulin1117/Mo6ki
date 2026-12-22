@@ -7,7 +7,7 @@
 	objects = {
 
 /* Begin PBXFileReference section */
-		126EF1E4308B0F4500AA5ACF /* MoKi.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MoKi.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		126EF1E4308B0F4500AA5ACF /* Mivya.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Mivya.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -53,7 +53,7 @@
 		126EF1E5308B0F4500AA5ACF /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				126EF1E4308B0F4500AA5ACF /* MoKi.app */,
+				126EF1E4308B0F4500AA5ACF /* Mivya.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -78,7 +78,7 @@
 			);
 			name = MoKi;
 			productName = MoKi;
-			productReference = 126EF1E4308B0F4500AA5ACF /* MoKi.app */;
+			productReference = 126EF1E4308B0F4500AA5ACF /* Mivya.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -152,10 +152,10 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = MoKi/Info.plist;
 				INFOPLIST_KEY_CFBundleDevelopmentRegion = en;
-				INFOPLIST_KEY_CFBundleDisplayName = Mo6ki;
-				INFOPLIST_KEY_NSCameraUsageDescription = "Mo6ki uses the camera so you can take photos and send them in chat.";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Mo6ki uses the microphone so others can hear you during the friend calls.";
-				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Mo6ki lets you choose photos from your library for your profile picture, a dinner cover, or a chat message.";
+				INFOPLIST_KEY_CFBundleDisplayName = Mivya;
+				INFOPLIST_KEY_NSCameraUsageDescription = "Mivya uses the camera so you can take photos and send them in chat.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Mivya uses the microphone so others can hear you during the friend calls.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Mivya lets you choose photos from your library for your profile picture, a dinner cover, or a chat message.";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
@@ -167,7 +167,7 @@
 				);
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.moki.dinner;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = Mivya;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				STRIP_PNG_TEXT = NO;
@@ -198,10 +198,10 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = MoKi/Info.plist;
 				INFOPLIST_KEY_CFBundleDevelopmentRegion = en;
-				INFOPLIST_KEY_CFBundleDisplayName = Mo6ki;
-				INFOPLIST_KEY_NSCameraUsageDescription = "Mo6ki uses the camera so you can take photos and send them in chat.";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Mo6ki uses the microphone so others can hear you during the friend calls.";
-				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Mo6ki lets you choose photos from your library for your profile picture, a dinner cover, or a chat message.";
+				INFOPLIST_KEY_CFBundleDisplayName = Mivya;
+				INFOPLIST_KEY_NSCameraUsageDescription = "Mivya uses the camera so you can take photos and send them in chat.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Mivya uses the microphone so others can hear you during the friend calls.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Mivya lets you choose photos from your library for your profile picture, a dinner cover, or a chat message.";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
@@ -213,7 +213,7 @@
 				);
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.moki.dinner;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = Mivya;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				STRIP_PNG_TEXT = NO;

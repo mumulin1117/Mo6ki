@@ -112,6 +112,17 @@ img, video { display: block; pointer-events: none; }
     letter-spacing: 0;
 }
 .brand { white-space: nowrap; }
+.welcome .appBrand { display: inline-flex; align-items: center; gap: 9px; }
+.welcome .appBrand::before, .about > h2:first-child::before {
+    content: "";
+    display: block;
+    flex: none;
+    width: 38px;
+    aspect-ratio: 1;
+    border-radius: 24%;
+    background: url("assets/design/mivya.png") center / cover no-repeat;
+}
+.about > h2:first-child::before { width: 72px; margin-bottom: 18px; }
 .icon { display: block; flex: none; object-fit: contain; fill: currentColor; pointer-events: none; }
 .dinnerIcon { background: center no-repeat; }
 .icon.dinner-city-pin { width: 16px; height: 16px; background-image: url("assets/design/dinner-city-pin.svg"); }

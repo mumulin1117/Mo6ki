@@ -67,6 +67,7 @@ app/services/plans.py
 app/services/profiles.py
 app/static/admin_logs/app.js
 app/static/admin_logs/index.html
+app/static/admin_logs/mivya.png
 app/static/admin_logs/styles.css
 app/static/gifts/best_dinner_buddy.png
 app/static/gifts/cheers_to_you.png

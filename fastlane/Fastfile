@@ -17,6 +17,7 @@ match_type = {
 }[export_method]
 
 app_name = ENV["APP_NAME"].to_s.strip
+app_name = "Mivya" if app_name.empty?
 pgy_api_key = ENV["pgy_api_key"].to_s.strip
 project_root = File.expand_path("..", __dir__)
 
@@ -162,7 +163,7 @@ platform :ios do
     pgyer(api_key: pgy_api_key) if export_method == "ad-hoc"
   end
 
-  # Usage: bundle exec fastlane ios create_app name:"Pacel"
+  # 创建新应用时默认使用 Mivya，也可以通过参数指定名称。
   desc "Create the app on Apple Developer and App Store Connect"
   lane :create_app do |options|
     name = options[:name].to_s.strip
@@ -179,7 +180,7 @@ platform :ios do
     produce(
       username: username,
       app_identifier: bundle_id,
-      # app_name: name,
+      app_name: name,
       # sku: sku,
       # language: language,
       skip_itc: true,

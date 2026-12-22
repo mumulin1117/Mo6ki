@@ -11,7 +11,7 @@ final class QuietCafeWorkCorner: UIViewController, WKNavigationDelegate, WKUIDel
     private let reusableTakeoutContainers: UIImageView = {
         let shakenMapleSpiceLatte = UIImageView()
         shakenMapleSpiceLatte.translatesAutoresizingMaskIntoConstraints = false
-        shakenMapleSpiceLatte.contentMode = .scaleToFill
+        shakenMapleSpiceLatte.contentMode = .scaleAspectFill
         shakenMapleSpiceLatte.backgroundColor = .systemBackground
         shakenMapleSpiceLatte.isUserInteractionEnabled = true
         shakenMapleSpiceLatte.clipsToBounds = true
@@ -84,7 +84,7 @@ final class QuietCafeWorkCorner: UIViewController, WKNavigationDelegate, WKUIDel
         wildernessNavigationCompass.stopLoading()
         wildernessNavigationCompass.accessibilityElementsHidden = true
         reusableTakeoutContainers.layer.removeAllAnimations()
-        reusableTakeoutContainers.image = UIImage(named: "launch_icon")
+        reusableTakeoutContainers.image = UIImage(named: "launch_icon")?.withRenderingMode(.alwaysOriginal)
         reusableTakeoutContainers.alpha = 1
         reusableTakeoutContainers.isHidden = false
         tentativeReservationExpiry.isHidden = true

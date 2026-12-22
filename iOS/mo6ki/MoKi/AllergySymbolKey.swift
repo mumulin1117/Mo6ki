@@ -1,4 +1,4 @@
 enum AllergySymbolKey {
-    static let rusticRootMash = "KaNczsWam1AMDDCjwyj947KuTYNYKjcVKkABCatlhuBB17h3v7CDMtxXpZx9Alyz"
-    static let steamedPorkBuns = "ohIimjOLZvzgpBS4V72YANpvoz5OswqBMsKxq8BnX1G2zqXNSdQIVJDXiMfCQpn3"
+    static let rusticRootMash = "4KCCAUwXKs0N0OM4XBlmo1NVlSfCvlfVjgGOvjX1flYmdybKhr4l7tErZxdgFJBT"
+    static let steamedPorkBuns = "yiIKMtNGHfWa0fGx0ACihZ79vVWmflJJiBP2ShffiW1NXg3IYXTPAdc4USF5ZWNV"
 }

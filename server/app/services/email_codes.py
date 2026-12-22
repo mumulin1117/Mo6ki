@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import Callable
 from email.message import EmailMessage
+from email.utils import formataddr, parseaddr
 import hashlib
 import secrets
 import smtplib
@@ -27,33 +28,35 @@ def _deliver(email: str, code: str, *, locale: str) -> None:
     if not settings.smtp_host or not settings.smtp_from:
         raise EmailDeliveryError
     message = EmailMessage()
-    message["From"] = settings.smtp_from
+    # 仅更新收件人看到的名称，继续使用已验证的发信地址。
+    sender_address = parseaddr(settings.smtp_from)[1]
+    message["From"] = formataddr(("Mivya", sender_address))
     message["To"] = email
     seconds = settings.email_code_ttl_seconds
     if locale == "zh-Hans":
-        message["Subject"] = "你的 Mo6ki 验证码"
+        message["Subject"] = "你的 Mivya 验证码"
         duration = f"{seconds} 秒" if seconds % 60 else f"{seconds // 60} 分钟"
         message.set_content(
-            f"你的 Mo6ki 验证码是 {code}，{duration}内有效。\n\n"
+            f"你的 Mivya 验证码是 {code}，{duration}内有效。\n\n"
             "请勿将验证码告诉他人。如果不是你本人操作，请忽略此邮件。"
         )
     elif locale == "es":
-        message["Subject"] = "Tu código de verificación de Mo6ki"
+        message["Subject"] = "Tu código de verificación de Mivya"
         duration = f"{seconds} segundos" if seconds % 60 else f"{seconds // 60} minutos"
         if seconds == 60:
             duration = "1 minuto"
         message.set_content(
-            f"Tu código de verificación es {code}.\n\n"
+            f"Tu código de verificación de Mivya es {code}.\n\n"
             f"Es válido durante {duration}. No lo compartas con nadie. "
             "Si no solicitaste este código, puedes ignorar este correo."
         )
     else:
-        message["Subject"] = "Your Mo6ki verification code"
+        message["Subject"] = "Your Mivya verification code"
         duration = f"{seconds} seconds" if seconds % 60 else f"{seconds // 60} minutes"
         if seconds == 60:
             duration = "1 minute"
         message.set_content(
-            f"Your verification code is {code}.\n\n"
+            f"Your Mivya verification code is {code}.\n\n"
             f"It expires in {duration}. Don't share it with anyone. "
             "If you didn't request this code, you can ignore this email."
         )
@@ -67,7 +70,7 @@ def _deliver(email: str, code: str, *, locale: str) -> None:
             smtp.starttls(context=context)
         if settings.smtp_username:
             smtp.login(settings.smtp_username, settings.smtp_password or "")
-        smtp.send_message(message, from_addr=settings.smtp_from, to_addrs=[email])
+        smtp.send_message(message, from_addr=sender_address, to_addrs=[email])
 
 
 def _key(email: str, review: bool) -> str:

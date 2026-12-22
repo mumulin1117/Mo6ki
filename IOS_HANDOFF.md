@@ -1,4 +1,6 @@
-# Mo6ki iOS 工程
+# Mivya iOS 工程
+
+桌面名称和构建产物分别为 `Mivya` 和 `Mivya.app`。工程、Target 和共享方案仍使用 `MoKi`，沿用现有 CI 配置。Bundle ID 仍为 `com.moki.dinner`，保留原有签名、登录及内购关联。
 
 ## 拿到独立压缩包后
 
@@ -28,7 +30,7 @@
 如需给另一位维护者提供可编辑的 H5，可在仓库根目录执行以下命令。目标目录必须尚不存在。
 
 ```sh
-/usr/bin/python3 -B scripts/export_ios.py --editable "$HOME/Downloads/MoKi-Editable"
+/usr/bin/python3 -B scripts/export_ios.py --editable "$HOME/Downloads/Mivya-Editable"
 ```
 
 ## 更新隐私政策与用户协议

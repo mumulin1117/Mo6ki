@@ -490,7 +490,7 @@ function profile() {
     function draw(user) {
         session.user = user
         updateAvatar(portrait, user)
-        name.textContent = user.name || 'Mo6ki'
+        name.textContent = user.name || 'Mivya'
         bio.hidden = !user.bio
         bio.textContent = user.bio || ''
         balance.textContent = words.coinCount(user.balanceCoins)

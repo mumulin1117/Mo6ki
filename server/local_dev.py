@@ -139,7 +139,7 @@ def local_delivery(email: str, code: str, *, locale: str) -> None:
     from app.core.config import settings
     expires = time.localtime(time.time() + settings.email_code_ttl_seconds)
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=LOCAL, delete=False) as item:
-        item.write(f"Mo6ki 本地开发收件箱\n收件人　{email}\n验证码　{code}\n有效期至　{time.strftime('%H:%M:%S', expires)}\n")
+        item.write(f"Mivya 本地开发收件箱\n收件人　{email}\n验证码　{code}\n有效期至　{time.strftime('%H:%M:%S', expires)}\n")
     with INBOX_LOCK:
         os.replace(item.name, INBOX)
 

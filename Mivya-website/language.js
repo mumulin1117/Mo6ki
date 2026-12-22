@@ -6,7 +6,9 @@ function setupLanguage(render) {
   const requested = page.searchParams.get('lang');
   let initial = 'en';
   try {
-    if (localStorage.getItem('mo6ki-language') === 'es') initial = 'es';
+    // 保留老用户的语言偏好，新选择写入新品牌对应的键。
+    const saved = localStorage.getItem('mivya-language') || localStorage.getItem('mo6ki-language');
+    if (saved === 'es') initial = 'es';
   } catch {}
   const section = page.hash.match(sectionPrefix);
   if (section) initial = section[1];
@@ -19,7 +21,7 @@ function setupLanguage(render) {
     });
     document.querySelector('.language').setAttribute('aria-label', language === 'es' ? 'Idioma' : 'Language');
     document.querySelectorAll('.brand').forEach(brand => {
-      brand.setAttribute('aria-label', language === 'es' ? 'Inicio de Mo6ki' : 'Mo6ki home');
+      brand.setAttribute('aria-label', language === 'es' ? 'Inicio de Mivya' : 'Mivya home');
     });
     render(language);
 
@@ -40,7 +42,7 @@ function setupLanguage(render) {
       try { history.replaceState(null, '', url); } catch {}
     }
     if (changedSection) document.getElementById(hash.slice(1))?.scrollIntoView();
-    try { localStorage.setItem('mo6ki-language', language); } catch {}
+    try { localStorage.setItem('mivya-language', language); } catch {}
   }
 
   buttons.forEach(button => {

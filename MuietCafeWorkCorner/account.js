@@ -134,7 +134,7 @@ function welcome() {
         actions.unshift(apple)
         p.body.classList.add('withApple')
     }
-    p.body.append(label('Mo6ki', 'brand'), collage, title)
+    p.body.append(label('Mivya', 'brand appBrand'), collage, title)
     p.footer.classList.add('welcomeActions')
     p.footer.append(consent.row, ...actions)
 }

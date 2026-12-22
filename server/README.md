@@ -1,10 +1,10 @@
-# MoKi API
+# Mivya API
 
-MoKi 服务端使用 Python 3.12、FastAPI、SQLAlchemy Async、Alembic、PostgreSQL 17 和 Redis。
+Mivya 服务端使用 Python 3.12、FastAPI、SQLAlchemy Async、Alembic、PostgreSQL 17 和 Redis。
 
 ## iOS 包内 H5 接入和发布顺序
 
-1. 维护时打开 [MoKi 工程](../iOS/MoKi.xcodeproj)，使用 MoKi 共享方案编译。与 iOS 目录同级的 `MuietCafeWorkCorner` 保存可编辑的 H5。构建前按首页引用顺序合成 2x、3x 页面并计算内容安全策略摘要，自动同步 [PNG 资源](../iOS/MoKi/MuietCafeWorkCorner.png) 和配套密钥。交付方式见 [iOS 工程交付](../IOS_HANDOFF.md)。
+1. 维护时打开 [Mivya 工程](../iOS/MoKi.xcodeproj)，使用 MoKi 共享方案编译。与 iOS 目录同级的 `MuietCafeWorkCorner` 保存可编辑的 H5。构建前按首页引用顺序合成 2x、3x 页面并计算内容安全策略摘要，自动同步 [PNG 资源](../iOS/MoKi/MuietCafeWorkCorner.png) 和配套密钥。交付方式见 [iOS 工程交付](../IOS_HANDOFF.md)。
 2. WKWebView 直接载入包内首页，每个容器都有独立的入口路径。Debug 和 Release 均通过 `https://data.mo6kiburst.site` 访问正式 API，通过 `wss://data.mo6kiburst.site` 连接聊天服务。启动本机 API 不会切换 iOS 环境。使用 Xcode 运行 App 时，登录、发消息及其他写入均作用于正式环境。
 3. 聊天服务仍需要支持下文的浏览器子协议，反向代理需要转发 Upgrade 和 Sec-WebSocket-Protocol 及协议协商响应。旧版客户端继续通过请求头鉴权。不要在网址、日志或浏览器持久存储里写入令牌。
 
@@ -91,7 +91,7 @@ cd server
 
 ### App 语言
 
-iOS 从系统首选语言中匹配英语、西班牙语和简体中文，也支持为 App 单独指定语言。没有匹配项时使用英语。所有语言的桌面名称统一为「Mo6ki」。H5 请求中的 `Accept-Language` 使用 `en`、`es` 或 `zh-Hans`。验证码邮件、资料选项、城市、兴趣和邀请详情使用同一语言。三种语言的隐私政策与用户协议均打包在 App 内，更新官网条款时请同步更新 `MuietCafeWorkCorner/privacy.html` 和 `MuietCafeWorkCorner/terms.html`，并重新发布客户端。
+iOS 从系统首选语言中匹配英语、西班牙语和简体中文，也支持为 App 单独指定语言。没有匹配项时使用英语。所有语言的桌面名称统一为「Mivya」。H5 请求中的 `Accept-Language` 使用 `en`、`es` 或 `zh-Hans`。验证码邮件、资料选项、城市、兴趣和邀请详情使用同一语言。三种语言的隐私政策与用户协议均打包在 App 内，更新官网条款时请同步更新 `MuietCafeWorkCorner/privacy.html` 和 `MuietCafeWorkCorner/terms.html`，并重新发布客户端。
 
 创建饭局时，只有空白的默认名称按创建者语言生成。已保存的标题、昵称、个人简介和聊天内容保留原文。会话列表通过 `lastMessageType` 标明末条消息的类型，客户端只对礼物类型转换礼物名称。
 
